@@ -1604,14 +1604,18 @@ KEGG pathway analysis</textarea>
             $('cfgCity').value = FROM_DEFAULT.city;
         }
 
-        function loadData() {
+        // fromPdf: restore recipient ("Quotation To") fields from the saved data too.
+        // On a normal page load they come only from sessionStorage (per-tab), but a
+        // PDF being reloaded must bring back its own recipient.
+        function loadData(fromPdf = false) {
             const raw = localStorage.getItem(STORAGE_KEY);
             if (!raw) return false;
             try {
                 const data = JSON.parse(raw);
+                if (fromPdf) RECIPIENT_FIELDS.forEach(id => { if ($(id)) $(id).value = ''; });
                 if (data.meta) {
                     Object.keys(data.meta).forEach(id => {
-                        if (RECIPIENT_FIELDS.includes(id)) return;
+                        if (!fromPdf && RECIPIENT_FIELDS.includes(id)) return;
                         if ($(id)) $(id).value = data.meta[id];
                     });
                     syncSampleTypeSelect();
@@ -1629,7 +1633,7 @@ KEGG pathway analysis</textarea>
                     }
                 }
 
-                try {
+                if (!fromPdf) try {
                     const sessRaw = sessionStorage.getItem(RECIPIENT_SESSION_KEY);
                     if (sessRaw) {
                         const recipient = JSON.parse(sessRaw);
@@ -2232,7 +2236,7 @@ ${hasB2B ? `<td>${r.b2b ? inr(r.b2b) : '—'}</td>` : ''}
                 $('svcRows').innerHTML = '';  rowSeq = 0;
                 $('extraRows').innerHTML = ''; extraSeq = 0;
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-                loadData();
+                loadData(true);
                 alert('Bill loaded successfully. You can now edit and re-download.');
             } catch (e) {
                 alert('Failed to read bill data from PDF.\n\nError: ' + e.message);
