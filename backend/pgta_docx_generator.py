@@ -3,6 +3,7 @@ from docx import Document
 from docx.shared import Inches, Pt, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 import pgta_classify as clf
+import letterhead
 from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT
 from docx.oxml.ns import qn
 from docx.oxml import OxmlElement
@@ -236,9 +237,13 @@ class PGTADocxGenerator:
             header = section.header
             header.paragraphs[0].clear()
             if show_logo and self.header_logo and os.path.exists(self.header_logo):
+                # Invisible placeholder, same size as the old header, so the layout is
+                # unchanged; the full-page letterhead is added as the page background.
                 p = header.paragraphs[0]
                 p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                p.add_run().add_picture(self.header_logo, width=Pt(496))
+                p.add_run().add_picture(
+                    BytesIO(letterhead.transparent_like(self.header_logo)), width=Pt(496))
+                letterhead.add_docx_background(section)
 
             footer = section.footer
             footer.paragraphs[0].clear()
@@ -250,7 +255,8 @@ class PGTADocxGenerator:
                 c0 = footer_table.rows[0].cells[0]
                 p0 = c0.paragraphs[0]
                 p0.alignment = WD_ALIGN_PARAGRAPH.LEFT
-                p0.add_run().add_picture(self.footer_banner, width=Pt(416))
+                p0.add_run().add_picture(
+                    BytesIO(letterhead.transparent_like(self.footer_banner)), width=Pt(416))
             
             if self.genqa_logo and os.path.exists(self.genqa_logo):
                 c1 = footer_table.rows[0].cells[1]
@@ -648,7 +654,9 @@ class PGTADocxGenerator:
         if self.signs_image and os.path.exists(self.signs_image):
             p = table.rows[0].cells[1].paragraphs[0]
             p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p.add_run().add_picture(self.signs_image, width=Pt(300))
+            with open(self.signs_image, "rb") as _f:
+                _signs = letterhead.white_to_alpha(_f.read())
+            p.add_run().add_picture(BytesIO(_signs), width=Pt(300))
         
         sigs = [
             ("Anand Babu. K, Ph.D",        "Molecular Biologist"),

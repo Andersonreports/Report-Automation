@@ -20,6 +20,7 @@ from io import BytesIO
 from datetime import datetime
 from pgta_assets import HEADER_LOGO_B64, FOOTER_BANNER_B64, SIGN_ANAND_B64, SIGN_SACHIN_B64, SIGN_DIRECTOR_B64
 import pgta_classify as clf
+import letterhead
 
 
 def registered_or(name, registered, fallback):
@@ -454,32 +455,13 @@ class PGTAReportTemplate:
         show_logo = getattr(self, '_show_logo', True)
             
         canvas.saveState()
-        
-        def draw_b64_img(b64_str, x, y, w, h):
-            try:
-                img_data = base64.b64decode(b64_str)
-                img = PILImage.open(BytesIO(img_data))
-                canvas.drawInlineImage(img, x, y, width=w, height=h, preserveAspectRatio=True)
-                return True
-            except Exception as e:
-                print(f"Error drawing Base64 image: {e}")
-                return False
 
         if show_logo:
-            def natural_height(b64, target_w):
-                try:
-                    img = PILImage.open(BytesIO(base64.b64decode(b64)))
-                    pw, ph = img.size
-                    return target_w * ph / pw
-                except:
-                    return 72
-
-            cw = self.CONTENT_WIDTH
-            hdr_h = natural_height(HEADER_LOGO_B64, cw)
-            ftr_h = natural_height(FOOTER_BANNER_B64, cw)
-
-            draw_b64_img(HEADER_LOGO_B64, self.MARGIN_LEFT, 792 - hdr_h, cw, hdr_h)
-            draw_b64_img(FOOTER_BANNER_B64, self.MARGIN_LEFT, 0, cw, ftr_h)
+            # Full-page Report Sheet letterhead (header, background, footer).
+            try:
+                letterhead.draw(canvas, self.PAGE_WIDTH, self.PAGE_HEIGHT)
+            except Exception as e:
+                print(f"Error drawing letterhead: {e}")
 
         if os.path.exists(self.GENQA_LOGO):
              try:
@@ -1172,7 +1154,7 @@ class PGTAReportTemplate:
             from io import BytesIO
             def get_sig_img(b64):
                 if not b64: return Paragraph('', self.styles['Normal'])
-                img_data = base64.b64decode(b64)
+                img_data = letterhead.white_to_alpha(base64.b64decode(b64))
                 return Image(BytesIO(img_data), width=100, height=40)
 
             sig1 = get_sig_img(SIGN_ANAND_B64)
@@ -1211,12 +1193,6 @@ class PGTAReportTemplate:
         table.setStyle(TableStyle([
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
             ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-            ('GRID', (0, 0), (-1, -1), 0, colors.white),
-            ('BOX', (0, 0), (-1, -1), 0, colors.white),
-            ('LINEABOVE', (0, 0), (-1, -1), 0, colors.white),
-            ('LINEBELOW', (0, 0), (-1, -1), 0, colors.white),
-            ('LINEBEFORE', (0, 0), (-1, -1), 0, colors.white),
-            ('LINEAFTER', (0, 0), (-1, -1), 0, colors.white),
             ('LEFTPADDING', (0, 0), (-1, -1), 0),
             ('RIGHTPADDING', (0, 0), (-1, -1), 0),
         ] + self._get_grid_style()))

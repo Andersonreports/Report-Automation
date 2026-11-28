@@ -20,6 +20,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfbase.pdfmetrics import registerFontFamily
 
 import hla_assets
+import letterhead
 
 
 class _BorderedTable(Table):
@@ -986,6 +987,27 @@ def _get_nabl_seal_bytes() -> bytes:
 
 _NABL_GAP_LOGO_W = 21 * mm + 3 * mm
 
+# NABL seal position in the letterhead header (NABL crossmatch / SAB reports).
+_LH_SEAL_W, _LH_SEAL_H = 32.0, 38.0
+_LH_SEAL_X, _LH_SEAL_TOP = 230.0, 20.0
+_lh_seal_bytes_cache = None
+
+
+def _get_letterhead_seal_bytes() -> bytes:
+    """NABL seal with its light-grey background cleaned to white, for the letterhead header."""
+    global _lh_seal_bytes_cache
+    if _lh_seal_bytes_cache is None:
+        import numpy as np
+        from PIL import Image as PILImage
+        img = PILImage.open(io.BytesIO(
+            hla_assets.get_image_bytes(hla_assets.NABL_SEAL_DEMOG_B64))).convert("RGB")
+        data = np.array(img, dtype=np.uint8)
+        data[data.min(axis=2) > 200] = 255
+        buf = io.BytesIO()
+        PILImage.fromarray(data, "RGB").save(buf, format="JPEG", quality=95)
+        _lh_seal_bytes_cache = buf.getvalue()
+    return _lh_seal_bytes_cache
+
 
 def _qr_reserve(report_type: str) -> float:
     """Height of the blank strip kept above the footer for the external QR overlay.
@@ -1028,23 +1050,19 @@ class _HFCanvas:
             _nabl_in_header = nabl and _rtype in (
                 "cdc_crossmatch", "dsa_crossmatch", "flow_crossmatch",
                 "sab_class1", "sab_class2")
-            _hdr_raw = hla_assets.get_image_bytes(
-                hla_assets.HEADER_NABL_CDC_B64 if _nabl_in_header else hla_assets.HEADER_NONNABL_B64)
-            canvas.drawImage(
-                ImageReader(io.BytesIO(_hdr_raw)),
-                0, PAGE_H - self.banner_h,
-                width=PAGE_W, height=self.banner_h,
-                preserveAspectRatio=False, mask="auto"
-            )
-
-        if with_logo:
-            raw_f = hla_assets.get_image_bytes(hla_assets.FOOTER_BAR_B64)
-            canvas.drawImage(
-                ImageReader(io.BytesIO(raw_f)),
-                0, MARGIN_B,
-                width=PAGE_W, height=self.footer_h,
-                preserveAspectRatio=False, mask="auto"
-            )
+            # Full-page Report Sheet letterhead (header, background, footer). This
+            # canvas runs after the page content, so it is placed behind it.
+            # banner_h / footer_h still come from the old header/footer images, so
+            # the content margins are unchanged.
+            letterhead.draw_behind(canvas, PAGE_W, PAGE_H)
+            if _nabl_in_header:
+                # NABL seal in the header gap between the logo and the address.
+                canvas.drawImage(
+                    ImageReader(io.BytesIO(_get_letterhead_seal_bytes())),
+                    _LH_SEAL_X, PAGE_H - _LH_SEAL_TOP - _LH_SEAL_H,
+                    width=_LH_SEAL_W, height=_LH_SEAL_H,
+                    preserveAspectRatio=True, mask="auto"
+                )
         _page_num_y = MARGIN_B + self.footer_h + _qr_reserve(
             self.case.get("report_type", "")) - 3 * mm
         canvas.setFont(_f("Calibri", "Helvetica"), 9)
@@ -1779,7 +1797,7 @@ def _signature_block(signatories: list, S: dict) -> list:
 
     cols = []
     for sig in signatories:
-        sign_data = hla_assets.get_image_bytes(sig["sign_b64"])
+        sign_data = letterhead.white_to_alpha(hla_assets.get_image_bytes(sig["sign_b64"]))
         sign_img  = Image(io.BytesIO(sign_data), width=35 * mm, height=16 * mm)
         cell_rows = [
             [sign_img],
@@ -1788,7 +1806,7 @@ def _signature_block(signatories: list, S: dict) -> list:
         ]
         seal_b64 = sig.get("seal_b64")
         if seal_b64:
-            seal_data = hla_assets.get_image_bytes(seal_b64)
+            seal_data = letterhead.white_to_alpha(hla_assets.get_image_bytes(seal_b64))
             _seal_io  = io.BytesIO(seal_data)
             _seal_tmp = Image(_seal_io)
             _sw, _sh  = _seal_tmp.imageWidth, _seal_tmp.imageHeight

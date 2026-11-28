@@ -20,6 +20,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfbase.pdfmetrics import registerFontFamily
 
 import tera_assets
+import letterhead
 
 BLUE     = Color(0.122, 0.286, 0.49)
 BLUE_HEX = "#1F497D"
@@ -168,6 +169,10 @@ def _img(b64: str) -> ImageReader:
     if b64 not in _IMG_CACHE:
         _IMG_CACHE[b64] = base64.b64decode(b64)
     return ImageReader(io.BytesIO(_IMG_CACHE[b64]))
+
+def _img_no_bg(b64: str) -> ImageReader:
+    """Image with its outer white background made transparent (see letterhead)."""
+    return ImageReader(io.BytesIO(letterhead.outer_white_to_alpha(base64.b64decode(b64))))
 
 def _divider(c, y):
     c.setStrokeColor(Color(0.6, 0.6, 0.6))
@@ -352,24 +357,15 @@ class TERAReportGenerator:
             return
         c.saveState()
         try:
-            c.drawImage(_img(tera_assets.HEADER_LOGO),
-                        HDR_X, HDR_Y, width=HDR_W, height=HDR_H,
-                        mask="auto", preserveAspectRatio=False)
+            # Full-page Report Sheet letterhead (header, background, footer).
+            letterhead.draw(c, W, H)
         except Exception as e:
             print(f"[TERA] Header err: {e}")
         c.restoreState()
 
     def _footer(self, c):
-        if not self.with_logo:
-            return
-        c.saveState()
-        try:
-            c.drawImage(_img(tera_assets.FOOTER),
-                        FTR_X, FTR_Y, width=FTR_W, height=FTR_H,
-                        mask="auto", preserveAspectRatio=False)
-        except Exception:
-            pass
-        c.restoreState()
+        # The footer is part of the full-page letterhead drawn in _header.
+        return
 
     def _page_number(self, c, n: int, total: int = 3):
         # One position for every page and both logo variants - see PAGE_NUM_Y.
@@ -447,10 +443,10 @@ class TERAReportGenerator:
             c.saveState()
             c.setStrokeColor(WHITE)
             c.setLineWidth(0)
-            c.drawImage(_img(asset),
+            c.drawImage(_img_no_bg(asset),
                         cfg["chart_x"], cfg["chart_y"],
                         width=cfg["chart_w"], height=cfg["chart_h"],
-                        preserveAspectRatio=False)
+                        preserveAspectRatio=False, mask="auto")
             c.restoreState()
         except Exception:
             pass
@@ -653,7 +649,9 @@ class TERAReportGenerator:
         for sx, sy, sw, sh, asset in sigs:
             if asset:
                 try:
-                    c.drawImage(_img(asset), sx, sy, width=sw, height=sh,
+                    c.drawImage(ImageReader(io.BytesIO(letterhead.white_to_alpha(
+                                    base64.b64decode(asset)))),
+                                sx, sy, width=sw, height=sh,
                                 preserveAspectRatio=True, mask="auto")
                 except Exception:
                     pass

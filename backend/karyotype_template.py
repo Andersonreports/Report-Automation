@@ -20,6 +20,7 @@ from reportlab.pdfbase.ttfonts  import TTFont
 from reportlab.pdfbase.pdfmetrics import registerFontFamily
 
 import karyotype_assets as _assets
+import letterhead
 
 DARK_BLUE  = HexColor('#1F3864')
 RED        = Color(1, 0, 0)
@@ -453,8 +454,8 @@ class KaryotypeReportGenerator:
 
     def _draw_chrome(self, c, page_num: int, total_pages: int):
         if self.include_logo:
-            c.drawImage(_img(_assets.HEADER), HDR_X, HDR_Y, HDR_W, HDR_H, mask="auto")
-            c.drawImage(_img(_assets.FOOTER), FTR_X, FTR_Y, FTR_W, FTR_H, mask="auto")
+            # Full-page Report Sheet letterhead (header, background, footer).
+            letterhead.draw(c, W, H)
 
         c.setFont(F_BODY, 8)
         c.setFillColor(BLACK)
@@ -778,12 +779,12 @@ class KaryotypeReportGenerator:
         sig_w  = 538.8 - 97.4
         sig_h  = 81.6
         sig_x  = 97.4
-        c.drawImage(_img(_assets.SIGN_DEEPIKA),
+        c.drawImage(_img_white_to_alpha(_assets.SIGN_DEEPIKA),
                     sig_x,                  sig_y - sig_h,
                     sig_w / 3, sig_h, mask="auto")
-        c.drawImage(_img(_assets.SIGN_TEENA),
+        c.drawImage(_img_white_to_alpha(_assets.SIGN_TEENA),
                     sig_x + sig_w / 3,      sig_y - sig_h,
                     sig_w / 3, sig_h, mask="auto")
-        c.drawImage(_img(_assets.SIGN_SURIYA),
+        c.drawImage(_img_white_to_alpha(_assets.SIGN_SURIYA),
                     sig_x + 2 * sig_w / 3,  sig_y - sig_h,
                     sig_w / 3, sig_h, mask="auto")

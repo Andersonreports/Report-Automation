@@ -21,6 +21,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfbase.pdfmetrics import registerFontFamily
 
+import letterhead
 from nipt_assets import (
     HEADER_LOGO_B64, FOOTER_BANNER_B64, GENQA_LOGO_B64,
     ALGO_CHART_B64, SUDHA_SIGN_B64, SACHIN_SIGN_B64, DIRECTOR_SIGN_B64,
@@ -268,15 +269,9 @@ class NIPTReportTemplate:
         def header_footer(canvas, doc):
             canvas.saveState()
             if with_logo:
+                # Full-page Report Sheet letterhead (header, background, footer).
                 try:
-                    img = Image(BytesIO(_IMG_HEADER), width=self.CONTENT_WIDTH, height=75)
-                    img.drawOn(canvas, self.MARGIN_LEFT, self.PAGE_HEIGHT - 65)
-                except: pass
-
-            if with_logo:
-                try:
-                    f_img = Image(BytesIO(_IMG_FOOTER), width=468, height=66)
-                    f_img.drawOn(canvas, 72, 10)
+                    letterhead.draw(canvas, self.PAGE_WIDTH, self.PAGE_HEIGHT)
                 except: pass
 
             try:
@@ -447,12 +442,15 @@ class NIPTReportTemplate:
             story.append(Spacer(1, 20))
         else:
             story.append(PageBreak())
-            story.append(Spacer(1, 15))
+            # 30pt (not 15) with the letterhead: its header is taller than the old
+            # one, and the title would otherwise overlap the address lines.
+            story.append(Spacer(1, 30 if with_logo else 15))
 
         story.append(self._create_section_header("Prenatal Testing Algorithm"))
         story.append(Spacer(1, 5))
         try:
-            img_algo = Image(BytesIO(_IMG_ALGO), width=self.CONTENT_WIDTH, height=250)
+            img_algo = Image(BytesIO(letterhead.outer_white_to_alpha(_IMG_ALGO)),
+                             width=self.CONTENT_WIDTH, height=250)
             story.append(img_algo)
         except:
             story.append(Paragraph("[Algorithm Flowchart Placeholder]", self.styles['Detail_Text']))
@@ -461,7 +459,7 @@ class NIPTReportTemplate:
         if self.template == 2:
             # Keep References & Signatures together on their own page rather than splitting
             story.append(PageBreak())
-            story.append(Spacer(1, 15))
+            story.append(Spacer(1, 30 if with_logo else 15))  # clear the letterhead header
 
         story.append(self._create_section_header("References"))
         story.append(Spacer(1, 5))
@@ -640,9 +638,10 @@ class NIPTReportTemplate:
 
     def _create_signature_row(self):
         try:
-            img_sudha    = Image(BytesIO(_IMG_SUDHA),    width=100, height=40)
-            img_sachin   = Image(BytesIO(_IMG_SACHIN),   width=100, height=40)
-            img_director = Image(BytesIO(_IMG_DIRECTOR), width=100, height=40)
+            _w2a = letterhead.white_to_alpha
+            img_sudha    = Image(BytesIO(_w2a(_IMG_SUDHA)),    width=100, height=40)
+            img_sachin   = Image(BytesIO(_w2a(_IMG_SACHIN)),   width=100, height=40)
+            img_director = Image(BytesIO(_w2a(_IMG_DIRECTOR)), width=100, height=40)
             img_row = [img_sudha, img_sachin, img_director]
         except:
             img_row = [Paragraph("", self.styles['Sig_Name'])] * 3

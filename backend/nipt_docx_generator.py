@@ -12,6 +12,7 @@ import tempfile
 from io import BytesIO
 from datetime import datetime
 from nipt_assets import HEADER_LOGO_B64, FOOTER_BANNER_B64
+import letterhead
 
 class NIPTDocxGenerator:
     
@@ -108,7 +109,9 @@ class NIPTDocxGenerator:
         if with_logo:
             try:
                 with tempfile.NamedTemporaryFile(delete=False, suffix='.png') as tmp_file:
-                    tmp_file.write(base64.b64decode(FOOTER_BANNER_B64))
+                    # Invisible placeholder, same size as the old footer banner, so the
+                    # layout is unchanged; the letterhead itself is the page background.
+                    tmp_file.write(letterhead.transparent_like(base64.b64decode(FOOTER_BANNER_B64)))
                     footer_path = tmp_file.name
                 run_img = p.add_run()
                 run_img.add_picture(footer_path, width=Inches(6.5))
@@ -120,7 +123,9 @@ class NIPTDocxGenerator:
     def _add_logo(self):
         try:
             with tempfile.NamedTemporaryFile(delete=False, suffix='.png') as tmp_file:
-                logo_data = base64.b64decode(HEADER_LOGO_B64)
+                # Invisible placeholder, same size as the old header, so the layout is
+                # unchanged; the letterhead itself is the page background.
+                logo_data = letterhead.transparent_like(base64.b64decode(HEADER_LOGO_B64))
                 tmp_file.write(logo_data)
                 logo_path = tmp_file.name
             
@@ -141,6 +146,12 @@ class NIPTDocxGenerator:
             run2.font.color.rgb = RGBColor.from_string(self.COLORS['blue_header'])
 
     def generate(self, data, z_scores, with_logo=True):
+        if with_logo:
+            # Full-page Report Sheet letterhead behind the text on every page.
+            try:
+                letterhead.add_docx_background(self.doc.sections[0])
+            except Exception as e:
+                print(f"[NIPT docx] letterhead err: {e}")
         if not with_logo:
             section = self.doc.sections[0]
             section.top_margin    = Pt(57)
@@ -526,7 +537,7 @@ class NIPTDocxGenerator:
             table = self.doc.add_table(rows=3, cols=2)
             for i, b64_str in enumerate([SACHIN_SIGN_B64, DIRECTOR_SIGN_B64]):
                 with tempfile.NamedTemporaryFile(delete=False, suffix='.png') as tmp_file:
-                    tmp_file.write(base64.b64decode(b64_str))
+                    tmp_file.write(letterhead.white_to_alpha(base64.b64decode(b64_str)))
                     sig_path = tmp_file.name
                 
                 p = table.rows[0].cells[i].paragraphs[0]
