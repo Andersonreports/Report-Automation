@@ -84,13 +84,15 @@ try:
 except Exception:
     _comparator_ok = False
 
+_nipt_err_msg = None
 try:
     from nipt_template import NIPTReportTemplate
     from nipt_docx_generator import NIPTDocxGenerator
     _nipt_ok = True
 except Exception as _nipt_err:
     _nipt_ok = False
-    print(f"[NIPT] generators not loaded: {_nipt_err}")
+    _nipt_err_msg = f"{type(_nipt_err).__name__}: {_nipt_err}"
+    print(f"[NIPT] generators not loaded: {_nipt_err_msg}")
 
 try:
     from hla_api import router as hla_router
@@ -1156,6 +1158,8 @@ def health():
         "mysql": _mysql_enabled,
         "access_ok": _access_ok,
         "access_error": _access_err_msg,
+        "nipt_ok": _nipt_ok,
+        "nipt_error": _nipt_err_msg,
         "timestamp": datetime.now().isoformat(),
     }
 
@@ -1262,7 +1266,7 @@ def _norm_id(v) -> str:
 @app.post("/nipt/preview")
 async def nipt_preview(request: Request):
     if not _nipt_ok:
-        return {"error": "NIPT generators not loaded on server"}
+        return {"error": f"NIPT generators not loaded on server ({_nipt_err_msg})"}
     try:
         data = await request.json()
         p_info = _norm_patient(dict(data.get("patient_data", {})))
@@ -1297,7 +1301,7 @@ def nipt_preview_file(filename: str):
 @app.post("/nipt/generate")
 async def nipt_generate(request: Request):
     if not _nipt_ok:
-        return {"error": "NIPT generators not loaded on server"}
+        return {"error": f"NIPT generators not loaded on server ({_nipt_err_msg})"}
     try:
         data = await request.json()
         p_info = _norm_patient(dict(data.get("patient_data", {})))
@@ -1345,7 +1349,7 @@ async def nipt_generate(request: Request):
 @app.post("/nipt/generate-batch")
 async def nipt_generate_batch(request: Request):
     if not _nipt_ok:
-        return {"error": "NIPT generators not loaded on server"}
+        return {"error": f"NIPT generators not loaded on server ({_nipt_err_msg})"}
     try:
         data     = await request.json()
         patients = data.get("patients", [])
