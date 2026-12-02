@@ -9,7 +9,7 @@ import requests
 _BASE_URL = os.getenv("GENETICS_API_BASE", "https://integration.andrsn.in").rstrip("/")
 _SERVICE_USERNAME = os.getenv("GENETICS_API_USERNAME", "")
 _SERVICE_PASSWORD = os.getenv("GENETICS_API_PASSWORD", "")
-_TIMEOUT = 10
+_TIMEOUT = 60  # wide date ranges (e.g. 2 weeks of HLA) take >10s on the integration API
 
 _token = None
 _token_expiry = 0.0

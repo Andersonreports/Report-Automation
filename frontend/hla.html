@@ -808,7 +808,8 @@
           if (!q) { renderModalList(_pfLastPatients); return; }
           const filtered = _pfLastPatients.filter(p =>
             (p.patient_name || '').toLowerCase().includes(q) ||
-            (p.patient_no || '').toLowerCase().includes(q)
+            (p.patient_no || '').toLowerCase().includes(q) ||
+            String(p.lab_no || '').toLowerCase().includes(q)
           );
           renderModalList(filtered);
         });

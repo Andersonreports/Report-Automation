@@ -737,8 +737,12 @@ let _flowBLastAutoInterp = "";
 
 
 function _flowInterpFromMcs(raw, lowMax, highMax) {
-  const v = parseFloat(String(raw || "").replace(/[<>]/g, "").trim());
+  const s = String(raw || "").trim();
+  const v = parseFloat(s.replace(/[<>=≤≥\s]/g, ""));
   if (isNaN(v)) return null;
+  // "<45" means strictly below 45 -> Negative; ">60" means above 60 -> Positive.
+  if (/^(<|≤)/.test(s) && v <= lowMax) return "Negative";
+  if (/^(>|≥)/.test(s) && v >= highMax) return "Positive";
   if (v < lowMax) return "Negative";
   if (v <= highMax) return "Borderline";
   return "Positive";
