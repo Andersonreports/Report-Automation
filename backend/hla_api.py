@@ -20,6 +20,7 @@ from hla_data_parser import (
     c_supertype, compute_rpl_reference,
     parse_patient_and_result_csv,
     parse_result_csv,
+    build_allele_detail_workbook,
 )
 from hla_sab_parser import parse_sab_excel, parse_sab_allele_text, sab_pra_sentence
 import hla_assets
@@ -31,9 +32,67 @@ HLA_DRAFT_DIR  = os.path.join(_BASE, "drafts", "HLA")
 HLA_UPLOAD_DIR = os.path.join(_BASE, "uploads", "hla_excel")
 HLA_SAB_UPLOAD_DIR = os.path.join(_BASE, "uploads", "hla_sab_excel")
 HLA_SETTINGS_FILE = os.path.join(_BASE, "drafts", "HLA", "hla_settings.json")
+# Kept outside reports-hla/temp/drafts on purpose: those directories are swept
+# by main.py's 24h cleanup job, but a link to one of these sheets is embedded
+# in a generated PDF and must keep working for as long as that PDF is shared.
+HLA_ALLELE_DETAIL_DIR = os.path.join(_BASE, "hla-allele-details")
 
-for d in (HLA_REPORT_DIR, HLA_TEMP_DIR, HLA_DRAFT_DIR, HLA_UPLOAD_DIR, HLA_SAB_UPLOAD_DIR):
+for d in (HLA_REPORT_DIR, HLA_TEMP_DIR, HLA_DRAFT_DIR, HLA_UPLOAD_DIR, HLA_SAB_UPLOAD_DIR,
+          HLA_ALLELE_DETAIL_DIR):
     os.makedirs(d, exist_ok=True)
+
+RPL_REPORT_TYPES = ("rpl_couple", "single_rpl")
+
+
+def _safe_filename_part(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]+", "_", (s or "").strip()).strip("_") or "sample"
+
+
+def _allele_detail_url(filename: str) -> str:
+    base = os.environ.get("APP_BASE_URL", "").strip().rstrip("/")
+    path = f"/hla/allele-detail/{filename}"
+    return f"{base}{path}" if base else path
+
+
+def _is_auto_allele_detail_url(url: str) -> bool:
+    return bool(url) and "/hla/allele-detail/" in url
+
+
+def _maybe_attach_allele_detail_link(case: dict) -> None:
+    """For RPL cases, (re)build the full-resolution allele-detail workbook from
+    the case's current HLA data and point the patient's gsheet_url at it, so
+    the PDF's "For more allele details click here" link opens it directly.
+
+    A gsheet_url the lab typed in by hand (not one of our own generated links)
+    is left alone -- it's an explicit override of the auto-generated sheet."""
+    if case.get("report_type") not in RPL_REPORT_TYPES:
+        return
+    patient = case.get("patient") or {}
+    current = (patient.get("gsheet_url") or "").strip()
+    if current and not _is_auto_allele_detail_url(current):
+        return
+    if not (patient.get("hla_full") or patient.get("hla")):
+        return
+    donor = next(iter(case.get("donors") or []), None)
+    try:
+        content = build_allele_detail_workbook(patient, donor)
+    except Exception:
+        traceback.print_exc()
+        return
+    ident = patient.get("pin") or patient.get("sample_number") or patient.get("name") or uuid.uuid4().hex[:8]
+    filename = f"{_safe_filename_part(ident)}.xlsx"
+    try:
+        with open(os.path.join(HLA_ALLELE_DETAIL_DIR, filename), "wb") as f:
+            f.write(content)
+    except Exception:
+        traceback.print_exc()
+        return
+    patient["gsheet_url"] = _allele_detail_url(filename)
+
+
+def _attach_allele_detail_links(cases: list) -> None:
+    for case in cases:
+        _maybe_attach_allele_detail_link(case)
 
 router = APIRouter(prefix="/hla", tags=["hla"])
 
@@ -204,6 +263,8 @@ def _auto_compute_derived_fields(case: dict) -> None:
             except Exception:
                 pass
 
+    _maybe_attach_allele_detail_link(case)
+
 
 def _decode_case_binary_fields(case: dict) -> None:
     _decode_b64_field(case, "sab_chart_bytes")
@@ -327,7 +388,13 @@ async def preview(request_body: dict):
         traceback.print_exc()
         raise HTTPException(500, str(e))
 
-    return {"preview_url": f"/hla/preview-file/{file_id}"}
+    return {
+        "preview_url": f"/hla/preview-file/{file_id}",
+        # Echoes whatever _auto_compute_derived_fields put (or left) in
+        # gsheet_url, so the UI can show the same allele-detail link the PDF
+        # just got rendered with, instead of the input looking un-filled.
+        "patient_gsheet_url": (c.get("patient") or {}).get("gsheet_url", ""),
+    }
 
 
 @router.get("/preview-file/{filename}")
@@ -576,6 +643,7 @@ async def parse_excel_file(
                 "or a CDC/DSA/Flow/Luminex/PRA/KIR crossmatch workbook — check the "
                 "filename/sheet layout matches one of the supported formats (see User Guide).",
             )
+        _attach_allele_detail_links(cases)
         return {"cases": _serialize_cases(cases), "summary": get_case_summary(cases)}
     except HTTPException:
         raise
@@ -629,6 +697,7 @@ async def parse_patient_result_csv(
                 "Result CSV's sample identifiers — check that this Result CSV is actually the "
                 "one exported for this batch.",
             )
+        _attach_allele_detail_links(cases)
         return {"cases": _serialize_cases(cases), "summary": get_case_summary(cases)}
     except HTTPException:
         raise
@@ -703,3 +772,17 @@ def download_report(path: str):
         raise HTTPException(404, "File not found")
     return FileResponse(path, media_type="application/pdf",
                         filename=os.path.basename(path))
+
+
+@router.get("/allele-detail/{filename}")
+def get_allele_detail_sheet(filename: str):
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(400, "Invalid filename")
+    path = os.path.join(HLA_ALLELE_DETAIL_DIR, filename)
+    if not os.path.exists(path):
+        raise HTTPException(404, "Allele detail sheet not found")
+    return FileResponse(
+        path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=filename,
+    )

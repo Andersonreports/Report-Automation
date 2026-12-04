@@ -14,6 +14,7 @@ backend/reports-pgta/
 backend/reports-karyotype/
 backend/reports-nipt/
 backend/reports-hla/
+backend/hla-allele-details/
 backend/temp/
 backend/drafts/
 backend/uploads/

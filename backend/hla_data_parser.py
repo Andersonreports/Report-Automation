@@ -88,7 +88,7 @@ def _sentence_case(val) -> str:
     return result
 
 
-def _clean_allele(val) -> Optional[str]:
+def _clean_allele(val, max_fields: int = 3) -> Optional[str]:
     s = _clean_str(val)
     if s in ("-", "", "nan"):
         return None
@@ -97,16 +97,24 @@ def _clean_allele(val) -> Optional[str]:
     if "*" in s:
         prefix, fields_str = s.split("*", 1)
         fields = fields_str.split(":")
-        s = prefix + "*" + ":".join(fields[:3])
+        s = prefix + "*" + ":".join(fields[:max_fields])
     return s
 
 
-def _split_alleles(raw: str):
+# RPL reports show allele calls truncated to 3 fields (e.g. "A*01:01:01"), but
+# the RPL allele-detail workbook (see build_allele_detail_workbook) shows the
+# full, un-truncated calls the typing software reported — up to 4 fields
+# (e.g. "A*01:01:01:01") — so every parser below also keeps a "hla_full"
+# dict alongside "hla", built the same way but with max_fields=4.
+ALLELE_DETAIL_MAX_FIELDS = 4
+
+
+def _split_alleles(raw: str, max_fields: int = 3):
     raw = raw.strip().strip('"').strip("'")
     raw = raw.split("|")[0].strip()
     parts = [p.strip() for p in re.split(r"[,;]", raw) if p.strip()]
-    a1 = _clean_allele(parts[0]) if len(parts) > 0 else None
-    a2 = _clean_allele(parts[1]) if len(parts) > 1 else None
+    a1 = _clean_allele(parts[0], max_fields) if len(parts) > 0 else None
+    a2 = _clean_allele(parts[1], max_fields) if len(parts) > 1 else None
     if a1 and a2 and a1 == a2:
         a2 = None
     return a1, a2
@@ -141,14 +149,19 @@ def _parse_miniseq_results(df_result: pd.DataFrame) -> dict:
         if not sample or sample == "nan":
             continue
         hla = {}
+        hla_full = {}
         for locus, (c1, c2) in locus_cols.items():
-            a1 = _clean_allele(str(row.get(c1, "-")))
-            a2 = _clean_allele(str(row.get(c2, "-")))
+            raw1, raw2 = str(row.get(c1, "-")), str(row.get(c2, "-"))
+            a1, a2 = _clean_allele(raw1), _clean_allele(raw2)
+            a1f, a2f = _clean_allele(raw1, ALLELE_DETAIL_MAX_FIELDS), _clean_allele(raw2, ALLELE_DETAIL_MAX_FIELDS)
             if a1 and not a2:
                 a2 = a1
+            if a1f and not a2f:
+                a2f = a1f
             hla[locus] = [a1, a2]
+            hla_full[locus] = [[a1f] if a1f else [], [a2f] if a2f else []]
         remarks = _clean_str(row.get("Comments", ""))
-        results[sample] = {"hla": hla, "remarks": remarks}
+        results[sample] = {"hla": hla, "hla_full": hla_full, "remarks": remarks}
 
     return results
 
@@ -256,17 +269,24 @@ def _parse_surfseq_results(df_csv: pd.DataFrame) -> dict:
     results = {}
     for key, loci in raw_results.items():
         hla = {}
+        hla_full = {}
         for locus, allele_list in loci.items():
+            a1f = _clean_allele(allele_list[0], ALLELE_DETAIL_MAX_FIELDS)
             if len(allele_list) == 1:
                 a1 = _clean_allele(allele_list[0])
                 a2 = a1
+                a2f = a1f
             else:
                 a1 = _clean_allele(allele_list[0])
                 a2 = _clean_allele(allele_list[1]) if len(allele_list) > 1 else None
+                a2f = _clean_allele(allele_list[1], ALLELE_DETAIL_MAX_FIELDS) if len(allele_list) > 1 else None
                 if not a2 or a1 == a2:
                     a2 = a1
+                if not a2f or a1f == a2f:
+                    a2f = a1f
             hla[locus] = [a1, a2]
-        results[key] = {"hla": hla, "remarks": ""}
+            hla_full[locus] = [[a1f] if a1f else [], [a2f] if a2f else []]
+        results[key] = {"hla": hla, "hla_full": hla_full, "remarks": ""}
 
     return results
 
@@ -321,11 +341,16 @@ def _parse_long_format_result_csv(filepath: str) -> dict:
         locus = LOCUS_MAP.get(parts[1].strip())
         if not locus:
             continue
-        a1, a2 = _split_alleles(";".join(parts[2:]))
+        joined = ";".join(parts[2:])
+        a1, a2 = _split_alleles(joined)
+        a1f, a2f = _split_alleles(joined, ALLELE_DETAIL_MAX_FIELDS)
         if not a2:
             a2 = a1
-        results.setdefault(sample_name, {"hla": {}, "remarks": ""})
+        if not a2f:
+            a2f = a1f
+        results.setdefault(sample_name, {"hla": {}, "hla_full": {}, "remarks": ""})
         results[sample_name]["hla"][locus] = [a1, a2]
+        results[sample_name]["hla_full"][locus] = [[a1f] if a1f else [], [a2f] if a2f else []]
 
     for sample_name, entry in results.items():
         entry["sample_ids"] = list({sample_name, _extract_sample_id(sample_name)} - {None, ""})
@@ -430,10 +455,12 @@ def _parse_wide_format_result_csv(filepath: str) -> dict:
 
         start = _find_locus_block_start(row, min_start=min_start)
         hla = {}
+        hla_full = {}
         if start is None:
             print(f"[hla_data_parser] WARNING: sample '{sample}' — couldn't locate its "
                   f"allele columns at all (row likely misaligned/corrupted); left blank.")
             hla = {locus: [None, None] for locus in ("A", "B", "C", "DPB1", "DQB1", "DRB1")}
+            hla_full = {locus: [[], []] for locus in ("A", "B", "C", "DPB1", "DQB1", "DRB1")}
         else:
             if start != min_start:
                 print(f"[hla_data_parser] INFO: sample '{sample}' allele columns started "
@@ -442,14 +469,19 @@ def _parse_wide_format_result_csv(filepath: str) -> dict:
                       f"locating alleles by their own locus prefix.")
             for idx, locus in enumerate(("A", "B", "C", "DPB1", "DQB1", "DRB1")):
                 i1, i2 = start + idx * 2, start + idx * 2 + 1
-                a1 = _clean_allele(row[i1].strip())
-                a2 = _clean_allele(row[i2].strip())
+                raw1, raw2 = row[i1].strip(), row[i2].strip()
+                a1, a2 = _clean_allele(raw1), _clean_allele(raw2)
+                a1f, a2f = _clean_allele(raw1, ALLELE_DETAIL_MAX_FIELDS), _clean_allele(raw2, ALLELE_DETAIL_MAX_FIELDS)
                 if a1 and not a2:
                     a2 = a1
+                if a1f and not a2f:
+                    a2f = a1f
                 hla[locus] = [a1, a2]
+                hla_full[locus] = [[a1f] if a1f else [], [a2f] if a2f else []]
 
         results[sample] = {
             "hla": hla,
+            "hla_full": hla_full,
             # NOTE: the "Comments" column is the genotyping software's raw
             # allele-ambiguity dump (thousands of characters), not a clinical
             # remark — never surface it as report "remarks".
@@ -472,11 +504,11 @@ _XLSX_SAMPLE_RE = re.compile(
 )
 
 
-def _clean_xlsx_allele(val) -> Optional[str]:
+def _clean_xlsx_allele(val, max_fields: int = 3) -> Optional[str]:
     s = _clean_str(val)
     if s.upper().startswith("HLA-"):
         s = s[4:]
-    return _clean_allele(s)
+    return _clean_allele(s, max_fields)
 
 
 def _parse_allele_table_xlsx(filepath: str) -> dict:
@@ -551,10 +583,15 @@ def _parse_allele_table_xlsx(filepath: str) -> dict:
     sample = None
     allele_idx = None
     # A filtered export (Excel autofilter, e.g. on a HELPER column) hides all but
-    # one row per allele block. Hidden rows are never used for values; the
-    # sample / allele labels still carry forward across them.
+    # one row per allele block for *display*, but every row is still real data.
+    # The "reported" allele shown in the PDF ("hla") still comes only from the
+    # first visible row of each block, same as before -- but "hla_full" now
+    # keeps every row of the block (visible or hidden) as a list, since each
+    # one is an allele call the typing software couldn't rule out, and the
+    # RPL allele-detail workbook (build_allele_detail_workbook) lists all of
+    # them, not just the one that was picked as "reported".
     hidden = {r for r, d in ws.row_dimensions.items() if d.hidden}
-    seen = set()  # (sample, allele_idx) already filled from a visible row
+    seen = set()  # (sample, allele_idx) whose "reported" value is already filled
 
     for ridx, row in enumerate(data_rows, start=start_ridx):
         name = _clean_str(row[0]) if len(row) > 0 else ""
@@ -563,6 +600,7 @@ def _parse_allele_table_xlsx(filepath: str) -> dict:
             allele_idx = None
             results.setdefault(sample, {
                 "hla": {l: [None, None] for l in locus_col},
+                "hla_full": {l: [[], []] for l in locus_col},
                 "remarks": "",
                 "all_loci": True,
             })
@@ -572,14 +610,18 @@ def _parse_allele_table_xlsx(filepath: str) -> dict:
         m = re.search(r"(\d+)", label)
         if m:
             allele_idx = int(m.group(1)) - 1
-        if allele_idx not in (0, 1) or ridx in hidden:
+        if allele_idx not in (0, 1):
             continue
-        if (sample, allele_idx) in seen:
-            continue  # only the first visible row of an allele block is used
-        seen.add((sample, allele_idx))
+        is_reported_row = (sample, allele_idx) not in seen and ridx not in hidden
+        if is_reported_row:
+            seen.add((sample, allele_idx))
         for locus, ci in locus_col.items():
             val = row[ci] if ci < len(row) else None
-            results[sample]["hla"][locus][allele_idx] = _clean_xlsx_allele(val)
+            if is_reported_row:
+                results[sample]["hla"][locus][allele_idx] = _clean_xlsx_allele(val)
+            full_val = _clean_xlsx_allele(val, ALLELE_DETAIL_MAX_FIELDS)
+            if full_val:
+                results[sample]["hla_full"][locus][allele_idx].append(full_val)
 
     for sample, entry in results.items():
         for alleles in entry["hla"].values():
@@ -589,6 +631,11 @@ def _parse_allele_table_xlsx(filepath: str) -> dict:
                 alleles[1] = "-"
             elif alleles[1] and not alleles[0]:
                 alleles[0] = "-"
+        for alleles in entry["hla_full"].values():
+            if alleles[0] and not alleles[1]:
+                alleles[1] = ["-"]
+            elif alleles[1] and not alleles[0]:
+                alleles[0] = ["-"]
         ids = {sample}
         m = _XLSX_SAMPLE_RE.match(sample)
         if m:
@@ -648,14 +695,19 @@ def _merge_result_into_person(person: dict, id_to_result: dict) -> bool:
     if not entry:
         return False
     hla = entry.get("hla") or {}
+    hla_full = entry.get("hla_full") or {}
     if entry.get("all_loci"):
         # xlsx table export carries all 11 loci -- add loci the person lacks too
         for locus, alleles in hla.items():
             person.setdefault("hla", {})[locus] = alleles
+        for locus, alleles in hla_full.items():
+            person.setdefault("hla_full", {})[locus] = alleles
     else:
         for locus in person.get("hla", {}).keys():
             if locus in hla:
                 person["hla"][locus] = hla[locus]
+            if locus in hla_full:
+                person.setdefault("hla_full", {})[locus] = hla_full[locus]
     if entry.get("remarks"):
         person["remarks"] = entry["remarks"]
     return True
@@ -774,6 +826,7 @@ def _build_person(row: pd.Series, hla_lookup: dict, join_by: str) -> dict:
             hla_data = hla_lookup[match]
             break
     hla = hla_data.get("hla", {locus: [None, None] for locus in ["A", "B", "C", "DRB1", "DQB1", "DPB1"]})
+    hla_full = hla_data.get("hla_full", {})
     remarks = hla_data.get("remarks", "")
 
     _insuff_re = re.compile(r"insufficient\s*data", re.IGNORECASE)
@@ -787,6 +840,17 @@ def _build_person(row: pd.Series, hla_lookup: dict, join_by: str) -> dict:
             for a in (alleles or [])
         ]
         for locus, alleles in hla.items()
+    }
+    # hla_full[locus] is [candidates_for_allele1, candidates_for_allele2] --
+    # each a list of every allele the typing software couldn't rule out, not
+    # a single value like hla -- so insufficient-data candidates are dropped
+    # from each list rather than replaced with None.
+    hla_full = {
+        locus: [
+            [c for c in (candidates or []) if not (c and _insuff_re.search(str(c)))]
+            for candidates in (alleles or [])
+        ]
+        for locus, alleles in hla_full.items()
     }
 
     c_alleles = hla.get("C", [None, None])
@@ -814,6 +878,7 @@ def _build_person(row: pd.Series, hla_lookup: dict, join_by: str) -> dict:
         "report_date":    _fmt_date(row.get("report date")),
         "match":          _parse_match(row.get("match", "")),
         "hla":                   hla,
+        "hla_full":              hla_full,
         "hla_c_type":            hla_c_type,
         "_join_key":             key or "",
         "_has_insufficient_hla": _has_insufficient_hla,
@@ -867,6 +932,120 @@ def compute_rpl_reference(patient: dict, donor: dict) -> dict:
         "hla_c_patient": patient.get("hla_c_type", ""),
         "hla_c_donor":   donor.get("hla_c_type", ""),
     }
+
+
+RPL_ALLELE_DETAIL_LOCI = ["A", "B", "C", "DRB1", "DQB1", "DPB1"]
+
+
+def _allele_candidates(person: dict, locus: str, allele_idx: int) -> list:
+    """
+    Every allele call the typing software could not rule out for one locus /
+    one allele position (full, up to 4-field resolution) -- not just the one
+    row picked as "reported". Falls back to the single reported value (from
+    "hla") for a source that never captured the ambiguity list.
+    """
+    full_pair = (person.get("hla_full") or {}).get(locus) or [[], []]
+    candidates = full_pair[allele_idx] if allele_idx < len(full_pair) else []
+    if candidates:
+        return candidates
+    pair = (person.get("hla") or {}).get(locus) or [None, None]
+    val = pair[allele_idx] if allele_idx < len(pair) else None
+    return [val] if val else []
+
+
+def build_allele_detail_workbook(patient: dict, donor: Optional[dict] = None) -> bytes:
+    """
+    Build the RPL "allele details" workbook: for each of the 6 loci the RPL
+    report shows (truncated to 3 fields, one value per allele position), this
+    lists every allele call the typing software could not rule out for that
+    position, at full (up to 4-field) resolution -- not just the single one
+    picked as "reported" in the PDF. Returns the .xlsx file content as bytes.
+    """
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Allele Detail"
+
+    people = [("Patient", patient)]
+    if donor:
+        people.append(("Partner / Donor", donor))
+
+    header_font = Font(bold=True, color="FFFFFF")
+    header_fill = PatternFill("solid", fgColor="1F497D")
+    section_font = Font(bold=True, color="1F497D")
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    thin = Side(style="thin", color="B0B0B0")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    n_cols = len(RPL_ALLELE_DETAIL_LOCI) + 1
+    row = 1
+
+    def _header_cell(r, c, value):
+        cell = ws.cell(row=r, column=c, value=value)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = center
+        cell.border = border
+        return cell
+
+    for label, person in people:
+        title = f"{label}: {person.get('name', '')}"
+        pin = person.get("pin", "")
+        if pin:
+            title += f"  (PIN: {pin})"
+        ws.cell(row=row, column=1, value=title).font = Font(bold=True, size=12)
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=n_cols)
+        row += 1
+
+        for allele_idx, section_title in enumerate(
+            ["Allele 1 — all possible alleles", "Allele 2 — all possible alleles"]
+        ):
+            ws.cell(row=row, column=1, value=section_title).font = section_font
+            ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=n_cols)
+            row += 1
+
+            _header_cell(row, 1, "#")
+            for ci, locus in enumerate(RPL_ALLELE_DETAIL_LOCI, start=2):
+                _header_cell(row, ci, f"HLA-{locus}*")
+            row += 1
+
+            per_locus = {
+                locus: _allele_candidates(person, locus, allele_idx)
+                for locus in RPL_ALLELE_DETAIL_LOCI
+            }
+            max_len = max((len(v) for v in per_locus.values()), default=0)
+            if max_len == 0:
+                c = ws.cell(row=row, column=1, value="-")
+                c.alignment = center
+                c.border = border
+                row += 1
+            else:
+                for ri in range(max_len):
+                    c = ws.cell(row=row, column=1, value=ri + 1)
+                    c.alignment = center
+                    c.border = border
+                    for ci, locus in enumerate(RPL_ALLELE_DETAIL_LOCI, start=2):
+                        candidates = per_locus[locus]
+                        val = candidates[ri] if ri < len(candidates) else ""
+                        c = ws.cell(row=row, column=ci, value=val)
+                        c.alignment = center
+                        c.border = border
+                    row += 1
+            row += 1  # blank row between the Allele 1 / Allele 2 sections
+
+        row += 1  # blank row between people
+
+    ws.column_dimensions["A"].width = 6
+    for ci in range(2, n_cols + 1):
+        ws.column_dimensions[get_column_letter(ci)].width = 20
+
+    import io
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
 
 
 
@@ -1717,6 +1896,7 @@ def _parse_allele_table_cases(filepath: str, nabl: bool = True) -> list:
             "pin": short, "sample_number": "", "collection_date": "", "receipt_date": "",
             "report_date": "", "match": "",
             "hla": hla,
+            "hla_full": entry.get("hla_full", {}),
             "hla_c_type": ",".join(filter(None, [ct1, ct2])),
             "_join_key": short,
             "_has_insufficient_hla": False,

@@ -1877,6 +1877,20 @@ function collectManualCase() {
 
 
 
+// Mirrors the backend's rule in _maybe_attach_allele_detail_link: a
+// gsheet_url the lab typed in by hand is left alone; only an empty field or
+// one already pointing at our own generated sheet gets refreshed, so the
+// "Allele Details URL" input shows the same link the preview/report just used.
+function _syncGsheetUrlFromPreview(patient, url, inputId) {
+  if (!patient || !url) return;
+  const current = (patient.gsheet_url || "").trim();
+  if (current && !current.includes("/hla/allele-detail/")) return;
+  if (current === url) return;
+  patient.gsheet_url = url;
+  const input = document.getElementById(inputId);
+  if (input && document.activeElement !== input) input.value = url;
+}
+
 function scheduleManualPreview() {
   _refreshNgsPhotoInterp();
   _refreshLuminexInterp();
@@ -1925,6 +1939,7 @@ async function refreshManualPreview() {
     const resp = await apiPost("/hla/preview", { case: c });
     if (_pdfTokens["manual"] !== myTok) return;
     if (!resp.preview_url) throw new Error("No preview URL returned.");
+    _syncGsheetUrlFromPreview(c.patient, resp.patient_gsheet_url, "man_gsheet_url");
     const pdfResp = await fetch(resp.preview_url + "?t=" + Date.now(), { cache: "no-store" });
     if (!pdfResp.ok) throw new Error("PDF not found (" + pdfResp.status + ")");
     const buf = await pdfResp.arrayBuffer();
@@ -3289,6 +3304,7 @@ function renderBulkEditor(i) {
       input.value = p[pk] || "";
     } else {
       input = el("input", { type: "text", value: p[pk] || "" });
+      if (pk === "gsheet_url") input.id = "bulk_gsheet_url";
     }
     fields[pk] = input;
     input.addEventListener(isHlaCSpecimen ? "change" : "input", () => { p[pk] = input.value; scheduleBulkPreview(i); });
@@ -3569,6 +3585,7 @@ async function previewBulkCase(i) {
     const resp = await apiPost("/hla/preview", { case: previewCase });
     if (_pdfTokens["bulk"] !== myTok) return;
     if (!resp.preview_url) throw new Error("No preview URL returned.");
+    _syncGsheetUrlFromPreview(c.patient, resp.patient_gsheet_url, "bulk_gsheet_url");
     const pdfResp = await fetch(resp.preview_url + "?t=" + Date.now(), { cache: "no-store" });
     if (!pdfResp.ok) throw new Error("PDF not found (" + pdfResp.status + ")");
     const buf = await pdfResp.arrayBuffer();
