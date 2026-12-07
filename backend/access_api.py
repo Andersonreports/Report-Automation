@@ -33,7 +33,11 @@ def _logged_in_user(mobile: str) -> dict:
     if not db.mysql_enabled:
         return {"mobile_number": mobile, "role": "user", "report": None, "access_control": False}
 
-    user = db.get_user_by_mobile_number(mobile)
+    try:
+        user = db.get_user_by_mobile_number(mobile)
+    except Exception as e:
+        print(f"[access] user lookup failed: {e}")
+        raise HTTPException(503, "Could not reach the user database. Check that MySQL is running.")
     if not user:
         raise HTTPException(
             403, "Your account isn't set up for any report yet. Contact an administrator."

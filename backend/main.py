@@ -25,7 +25,10 @@ from fastapi.staticfiles import StaticFiles
 from dotenv import load_dotenv
 import pandas as pd
 
-load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"))
+# override=True: with `uvicorn --reload` the worker inherits the environment of
+# the process that first started, so without it a changed .env value (e.g.
+# APP_BASE_URL) was ignored until the whole server was stopped and restarted.
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env"), override=True)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.environ.get("FRONTEND_DIR") or os.path.join(
@@ -591,7 +594,26 @@ async def pgta_generate(request: Request, background_tasks: BackgroundTasks):
             except:
                 pass
 
-        return {"status": "success", "results": results}
+        # Copy the reports into the user's chosen folder. Only absolute paths
+        # are honoured: the browser folder picker yields a bare folder name
+        # (written client-side instead), which must not be resolved against
+        # the server's working directory.
+        response = {"status": "success", "results": results}
+        output_dir = str(data.get("output_dir") or "").strip().strip('"')
+        if output_dir and os.path.isabs(output_dir):
+            try:
+                os.makedirs(output_dir, exist_ok=True)
+                for info in results.values():
+                    dest = os.path.join(output_dir, info["file"])
+                    shutil.copyfile(os.path.join(PGTA_REPORT_DIR, info["file"]), dest)
+                    info["saved_path"] = dest
+                response["saved_dir"] = output_dir
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
+                response["save_error"] = f"Could not save to {output_dir}: {e}"
+
+        return response
     except Exception as e:
         import traceback
         traceback.print_exc()

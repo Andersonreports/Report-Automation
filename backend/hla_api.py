@@ -14,7 +14,7 @@ import pandas as pd
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 
-from hla_template import generate_pdf, make_filename, unique_output_path
+from hla_template import generate_pdf, make_filename, unique_output_path, _ca_is_male
 from hla_data_parser import (
     parse_excel, get_case_summary,
     c_supertype, compute_rpl_reference,
@@ -41,7 +41,9 @@ for d in (HLA_REPORT_DIR, HLA_TEMP_DIR, HLA_DRAFT_DIR, HLA_UPLOAD_DIR, HLA_SAB_U
           HLA_ALLELE_DETAIL_DIR):
     os.makedirs(d, exist_ok=True)
 
-RPL_REPORT_TYPES = ("rpl_couple", "single_rpl")
+# Report types that get the auto-built full-resolution allele-detail workbook
+# and its "For more allele details click here" link.
+RPL_REPORT_TYPES = ("rpl_couple", "single_rpl", "couple_analysis")
 
 
 def _safe_filename_part(s: str) -> str:
@@ -100,6 +102,7 @@ REPORT_TEMPLATES = [
     {"name": "With CL",                                    "report_type": "single_hla"},
     {"name": "With CL with Photo",                         "report_type": "single_hla_photo"},
     {"name": "RPL",                                        "report_type": "rpl_couple"},
+    {"name": "Couple Analysis",                            "report_type": "couple_analysis"},
     {"name": "Single RPL",                                 "report_type": "single_rpl"},
     {"name": "Single Locus",                               "report_type": "single_locus"},
     {"name": "HLA-C",                                      "report_type": "hla_c"},
@@ -117,7 +120,8 @@ REPORT_TEMPLATES = [
     {"name": "HLA Typing (Luminex)",                       "report_type": "luminex_typing"},
     {"name": "Single Luminex",                             "report_type": "single_luminex"},
     {"name": "KIR Genotyping",                             "report_type": "kir_genotyping"},
-    {"name": "PRA Class I",                                "report_type": "pra_class1"},
+    {"name": "KIR Genotyping (New Template)",              "report_type": "kir_genotyping_v2"},
+    {"name": "PRA Class I",                               "report_type": "pra_class1"},
     {"name": "PRA Class II",                               "report_type": "pra_class2"},
     {"name": "Mixed PRA",                                  "report_type": "mixed_pra"},
 ]
@@ -129,6 +133,7 @@ DEFAULT_SIG_COUNTS = {
     "single_hla":       3,
     "single_hla_photo": 2,
     "rpl_couple":       2,
+    "couple_analysis":  2,
     "single_rpl":       2,
     "single_locus":     2,
     "hla_c":            2,
@@ -146,7 +151,8 @@ DEFAULT_SIG_COUNTS = {
     "luminex_typing":   2,
     "single_luminex":   2,
     "kir_genotyping":   2,
-    "pra_class1":       2,
+    "kir_genotyping_v2": 2,
+    "pra_class1":      2,
     "pra_class2":       2,
     "mixed_pra":        2,
 }
@@ -198,6 +204,80 @@ def _decode_b64_field(obj: dict, key: str) -> None:
             obj[key] = None
 
 
+def paternal_hla_c_risk(groups: str) -> str:
+    """Paternal HLA-C based risk from the husband's KIR-ligand groups:
+    C1 C1 -> Low, C1 C2 -> Moderate, C2 C2 -> High (number of paternal C2
+    alleles the fetus can inherit). Blank unless both groups are known."""
+    toks = re.findall(r"C\s*([12])", str(groups or ""), flags=re.I)
+    if len(toks) != 2:
+        return ""
+    return {0: "Low", 1: "Moderate", 2: "High"}[toks.count("2")]
+
+
+def _hla_c_group_from_alleles(person: dict) -> str:
+    """'C1, C2'-style KIR-ligand group derived from a person's HLA-C alleles."""
+    hla = (person or {}).get("hla") or {}
+    pair = hla.get("C") or hla.get("HLA-C") or []
+    groups = []
+    for a in pair[:2]:
+        a = str(a or "").strip()
+        if not a or a in ("-", "nan"):
+            continue
+        a = re.sub(r"^(HLA-)?C\*?", "", a, flags=re.I)
+        try:
+            g = c_supertype(f"C*{a}")
+        except Exception:
+            g = None
+        if g:
+            groups.append(g)
+    return ", ".join(groups)
+
+
+COUPLE_MATCH_LOCI = ["A", "B", "C", "DRB1", "DQB1", "DPB1"]
+
+
+def _same_allele(a: str, b: str) -> bool:
+    """Equal at the resolution both calls share ('06:02' == '06:02:01:01')."""
+    fa, fb = a.split(":"), b.split(":")
+    n = min(len(fa), len(fb))
+    return fa[:n] == fb[:n]
+
+
+def _couple_allele_match(patient: dict, donor: dict) -> dict:
+    """'N of M' shared alleles between spouses over the six RPL loci, comparing
+    each allele as reported (prefix stripped). Per locus the overlap is a
+    multiset intersection, so a homozygous partner can't count one allele
+    twice. Loci not typed in both partners are left out of M. Empty dict when
+    no locus is typed in both."""
+    def norm(a):
+        a = str(a or "").strip()
+        if not a or a in ("-", "nan", "None"):
+            return ""
+        return re.sub(r"^(HLA-)?[A-Z0-9]+\*", "", a, flags=re.I)
+
+    matched = total = 0
+    for locus in COUPLE_MATCH_LOCI:
+        p = [norm(a) for a in ((patient or {}).get("hla") or {}).get(locus) or []][:2]
+        d = [norm(a) for a in ((donor or {}).get("hla") or {}).get(locus) or []][:2]
+        p, d = [a for a in p if a], [a for a in d if a]
+        if not p or not d:
+            continue
+        # A single reported allele means homozygous at that locus.
+        if len(p) == 1: p = p * 2
+        if len(d) == 1: d = d * 2
+        remaining = list(d)
+        for a in p:
+            hit = next((b for b in remaining if _same_allele(a, b)), None)
+            if hit is not None:
+                remaining.remove(hit)
+                matched += 1
+        total += 2
+    if not total:
+        return {}
+    return {"match_str": f"{matched} of {total}",
+            "match_pct": f"{round(matched / total * 100)}%"}
+
+
 def _auto_compute_derived_fields(case: dict) -> None:
     # New batches can still carry the former IMGT release from their Excel
     # template.  Update only the two retired kit defaults; any other explicit
@@ -213,7 +293,7 @@ def _auto_compute_derived_fields(case: dict) -> None:
             case["imgt_release"] = "3.64"
 
     rtype = case.get("report_type", "")
-    if rtype == "rpl_couple":
+    if rtype in ("rpl_couple", "couple_analysis"):
         ref = dict(case.get("rpl_reference") or {})
         match_override      = (ref.get("match_pct_override") or "").strip()
         class2_override     = (ref.get("class2_pct_override") or "").strip()
@@ -232,6 +312,10 @@ def _auto_compute_derived_fields(case: dict) -> None:
             computed = compute_rpl_reference(patient, donor)
         except Exception:
             computed = {}
+        if rtype == "couple_analysis" and not computed.get("match_str"):
+            # Patient-list imports have no "N of 12" Match field: count the
+            # shared alleles from the typed results instead.
+            computed.update(_couple_allele_match(patient, donor))
         if computed.get("match_str"):
             ref["match_str"] = computed["match_str"]
             ref["match_pct"] = computed["match_pct"]
@@ -249,6 +333,17 @@ def _auto_compute_derived_fields(case: dict) -> None:
             ref["hla_c_patient"] = hla_c_patient_manual
         if hla_c_donor_manual:
             ref["hla_c_donor"] = hla_c_donor_manual
+        if rtype == "couple_analysis":
+            # Couple Analysis prints both HLA-C genotypes prominently, so fall
+            # back to deriving them from the typed HLA-C alleles when neither
+            # the sheet nor the form supplied one.
+            for key, person in (("hla_c_patient", patient), ("hla_c_donor", donor)):
+                if not str(ref.get(key) or "").strip():
+                    ref[key] = _hla_c_group_from_alleles(person)
+            # Auto risk from the husband's (paternal) HLA-C groups; a value
+            # picked in the form's dropdown still overrides it in the PDF.
+            male_key = "hla_c_patient" if _ca_is_male(patient) and not _ca_is_male(donor) else "hla_c_donor"
+            ref["paternal_hla_c_risk_auto"] = paternal_hla_c_risk(ref.get(male_key, ""))
         case["rpl_reference"] = ref
     elif rtype == "single_rpl":
         ref = case.get("rpl_reference") or {}

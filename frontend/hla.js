@@ -7,6 +7,7 @@ const REPORT_TEMPLATES = [
   { name: "With CL", report_type: "single_hla" },
   { name: "With CL with Photo", report_type: "single_hla_photo" },
   { name: "RPL", report_type: "rpl_couple" },
+  { name: "Couple Analysis", report_type: "couple_analysis" },
   { name: "Single RPL", report_type: "single_rpl" },
   { name: "Single Locus", report_type: "single_locus" },
   { name: "HLA-C", report_type: "hla_c" },
@@ -24,6 +25,7 @@ const REPORT_TEMPLATES = [
   { name: "HLA Typing (Luminex)", report_type: "luminex_typing" },
   { name: "Single Luminex", report_type: "single_luminex" },
   { name: "KIR Genotyping", report_type: "kir_genotyping" },
+  { name: "KIR Genotyping (New Template)", report_type: "kir_genotyping_v2" },
   { name: "PRA Class I", report_type: "pra_class1" },
   { name: "PRA Class II", report_type: "pra_class2" },
   { name: "Mixed PRA", report_type: "mixed_pra" },
@@ -39,6 +41,7 @@ const RTYPE_COLORS = {
   single_hla:        "#1f497d",
   single_hla_photo:  "#3f6da3",
   rpl_couple:         "#8e44ad",
+  couple_analysis:    "#5b4fc4",
   single_rpl:         "#9b59b6",
   single_locus:       "#16a085",
   hla_c:              "#2c6baa",
@@ -56,11 +59,23 @@ const RTYPE_COLORS = {
   luminex_typing:     "#b7950b",
   single_luminex:     "#af7ac5",
   kir_genotyping:     "#7d3c98",
+  kir_genotyping_v2:  "#1c4f9c",
   pra_class1:         "#a04000",
   pra_class2:         "#ba4a00",
   mixed_pra:          "#935116",
 };
 function rtypeColor(rtype) { return RTYPE_COLORS[rtype] || "#7f8c8d"; }
+
+// Couple layouts (patient + spouse) that share the RPL reference fields.
+const COUPLE_RTYPES = ["rpl_couple", "couple_analysis"];
+function isCoupleRtype(rtype) { return COUPLE_RTYPES.includes(rtype); }
+function isRplRtype(rtype) { return isCoupleRtype(rtype) || rtype === "single_rpl"; }
+
+// KIR layouts: the classic report and the new card template share one form.
+const KIR_RTYPES = ["kir_genotyping", "kir_genotyping_v2"];
+function isKirRtype(rtype) { return KIR_RTYPES.includes(rtype); }
+const KIR_CEN_OPTS = ["Auto", "Cen-AA", "Cen-AB", "Cen-BB"];
+const KIR_TEL_OPTS = ["Auto", "Tel-AA", "Tel-AB", "Tel-BB"];
 
 const HLA_LOCI = ["A", "B", "C", "DRB1", "DQB1", "DPB1", "DRB3", "DPA1", "DQA1"];
 const HLA_LOCUS_LABELS = { DRB3: "DRB3/4/5" };
@@ -75,14 +90,15 @@ const SEPARATE_DRB_RTYPES = ["ngs_photo", "transplant_donor"];
 function isSeparateDrb(rtype) { return rtype !== "loci11" && rtype !== "loci11_photo" && rtype !== "loci11_photo_v2"; }
 
 const DEFAULT_SIG_COUNTS = {
-  single_hla: 3, single_hla_photo: 2, rpl_couple: 2, single_rpl: 2, single_locus: 2, hla_c: 2,
+  single_hla: 3, single_hla_photo: 2, rpl_couple: 2, couple_analysis: 2, single_rpl: 2, single_locus: 2, hla_c: 2,
   transplant_donor: 2, ngs_photo: 2, loci11: 3, loci11_photo: 3, loci11_photo_v2: 2, cdc_crossmatch: 2, dsa_crossmatch: 2, dsa_fertility: 2,
   sab_class1: 2, sab_class2: 2,
-  flow_crossmatch: 2, luminex_typing: 2, single_luminex: 2, kir_genotyping: 2, pra_class1: 2,
+  flow_crossmatch: 2, luminex_typing: 2, single_luminex: 2, kir_genotyping: 2, kir_genotyping_v2: 2, pra_class1: 2,
   pra_class2: 2, mixed_pra: 2,
 };
 
 const SAB_KIT_NAMES = ["Immucor", "One Lambda"];
+
 
 const NGS_KITS = {
   gendx:   { label: "GENDx",   imgt_release: "3.64", methodology: "Typing by NGS Surfseq using GENDx Kit" },
@@ -450,12 +466,18 @@ function initTemplateSelect() {
       state.rtype = newRtype;
       renderManualForm();
       restorePatientAfterRender();
-      const isRpl = newRtype === "rpl_couple" || newRtype === "single_rpl";
+      const isRpl = isRplRtype(newRtype);
       const slWrap = document.getElementById("sheetLinkChkWrap");
       if (slWrap) slWrap.style.display = isRpl ? "" : "none";
     }
   });
-  document.getElementById("logoSelect").addEventListener("change", e => {
+  // Start from what the dropdown actually shows (browsers can restore a
+  // previous choice on refresh), and keep the hidden bulk checkbox in step.
+  const _logoSel = document.getElementById("logoSelect");
+  state.withLogo = _logoSel.value === "true";
+  const _bulkLogoInit = document.getElementById("bulkLogoChk");
+  if (_bulkLogoInit) _bulkLogoInit.checked = state.withLogo;
+  _logoSel.addEventListener("change", e => {
     state.withLogo = e.target.value === "true";
 
     const bulkChk = document.getElementById("bulkLogoChk");
@@ -513,7 +535,7 @@ function buildPatientInfoCard(prefix, fieldsRef, rtype) {
     if (isHlaCSpecimen) input.value = HLA_C_SPECIMEN_OPTIONS[0];
     fieldsRef[key] = input;
     const isRplOnly = key === "gsheet_url";
-    const isRpl = rtype === "rpl_couple" || rtype === "single_rpl";
+    const isRpl = isRplRtype(rtype);
     const wrap = el("div", { class: "field" + (PAT_FULL_WIDTH_KEYS.has(key) ? " full" : ""), style: (isRplOnly && !isRpl) ? "display:none" : "" }, [
       el("label", {}, label),
       input,
@@ -776,7 +798,7 @@ function clearManualRefs() {
 
 const SPECIALIZED_RTYPES = [
   "cdc_crossmatch", "dsa_crossmatch", "dsa_fertility", "flow_crossmatch", "luminex_typing",
-  "kir_genotyping", "pra_class1", "pra_class2", "mixed_pra",
+  "kir_genotyping", "kir_genotyping_v2", "pra_class1", "pra_class2", "mixed_pra",
   "sab_class1", "sab_class2",
 ];
 
@@ -787,7 +809,7 @@ const CROSSMATCH_RTYPES = ["cdc_crossmatch", "dsa_crossmatch", "dsa_fertility", 
 
 
 
-const MULTI_DONOR_RTYPES = ["transplant_donor", "rpl_couple", "ngs_photo", "loci11", "loci11_photo", "loci11_photo_v2"];
+const MULTI_DONOR_RTYPES = ["transplant_donor", "rpl_couple", "couple_analysis", "ngs_photo", "loci11", "loci11_photo", "loci11_photo_v2"];
 
 
 const PHOTO_RTYPES = ["ngs_photo", "cdc_crossmatch", "dsa_crossmatch", "flow_crossmatch", "luminex_typing", "loci11_photo", "loci11_photo_v2", "single_luminex", "single_hla_photo"];
@@ -817,7 +839,7 @@ function buildPhotoUploadField(label, onChange, existingB64 = null) {
 
 
 function buildManualDonorsSection(rtype, col) {
-  const sectionTitle = rtype === "rpl_couple" ? "Spouse / Donor" : "Donor";
+  const sectionTitle = isCoupleRtype(rtype) ? "Spouse / Donor" : "Donor";
   const outerCard = el("div", { class: "card" });
   const hdr = el("div", { style: "display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;" }, [
     el("h3", { style: "margin:0;" }, [el("i", { class: "fas fa-user-friends" }), " Donors"]),
@@ -875,6 +897,8 @@ function addManualDonorCard(rtype, sectionTitle) {
       ? el("textarea", { oninput: scheduleManualPreview })
       : el("input", { type: "text", value: def, oninput: scheduleManualPreview });
     df[key] = input;
+    // Couple Analysis prints these once, from the patient (wife) card.
+    if (rtype === "couple_analysis" && COUPLE_SHARED_FIELDS.includes(key)) return;
     grid.appendChild(el("div", { class: "field" + (isRemarks ? " full" : "") }, [el("label", {}, label), input]));
   });
   card.appendChild(grid);
@@ -914,7 +938,7 @@ function renderManualForm() {
     col.appendChild(photoCard);
   }
 
-  if (["single_hla", "single_hla_photo", "transplant_donor", "ngs_photo", "loci11", "loci11_photo", "loci11_photo_v2", "rpl_couple", "single_rpl"].includes(rtype)) {
+  if (["single_hla", "single_hla_photo", "transplant_donor", "ngs_photo", "loci11", "loci11_photo", "loci11_photo_v2", "rpl_couple", "couple_analysis", "single_rpl"].includes(rtype)) {
     col.appendChild(buildHlaAlleleCard("man_pat", manualHlaFields, isSeparateDrb(rtype)));
   }
   if (rtype === "single_luminex") {
@@ -938,15 +962,15 @@ function renderManualForm() {
     col.appendChild(interpCard);
   }
 
-  if (rtype === "single_rpl" || rtype === "rpl_couple") {
-    const rplRefCard = el("div", { class: "card" }, [el("h3", {}, [el("i", { class: "fas fa-dna" }), " RPL Reference"])]);
-    const hlaCLabel = rtype === "rpl_couple" ? "HLA-C Type (Maternal)" : "HLA-C Type (Maternal/Paternal)";
+  if (isRplRtype(rtype)) {
+    const rplRefCard = el("div", { class: "card" }, [el("h3", {}, [el("i", { class: "fas fa-dna" }), rtype === "couple_analysis" ? " Couple HLA Summary" : " RPL Reference"])]);
+    const hlaCLabel = isCoupleRtype(rtype) ? "HLA-C Type (Maternal)" : "HLA-C Type (Maternal/Paternal)";
     const hlaCInput = el("input", { type: "text", placeholder: "e.g. C1, C2 (leave blank to auto-detect from HLA-C alleles)", oninput: scheduleManualPreview });
     manualSpecialFields.rpl_hla_c = hlaCInput;
     const rplFieldRows = [
       el("div", { class: "field full" }, [el("label", {}, hlaCLabel), hlaCInput]),
     ];
-    if (rtype === "rpl_couple") {
+    if (isCoupleRtype(rtype)) {
       const hlaCDonorInput = el("input", { type: "text", placeholder: "e.g. C1, C2 (leave blank to auto-detect from HLA-C alleles)", oninput: scheduleManualPreview });
       manualSpecialFields.rpl_hla_c_donor = hlaCDonorInput;
       rplFieldRows.push(
@@ -1006,8 +1030,8 @@ function renderManualForm() {
     buildLuminexSection(col);
   }
 
-  if (rtype === "kir_genotyping") {
-    buildKirSection(col);
+  if (isKirRtype(rtype)) {
+    buildKirSection(col, rtype);
   }
 
   if (["pra_class1", "pra_class2", "mixed_pra"].includes(rtype)) {
@@ -1018,7 +1042,7 @@ function renderManualForm() {
     buildSabSection(col, rtype);
   }
 
-  if (["single_hla", "single_hla_photo", "transplant_donor", "ngs_photo", "loci11", "loci11_photo", "loci11_photo_v2", "rpl_couple", "single_rpl"].includes(rtype)) {
+  if (["single_hla", "single_hla_photo", "transplant_donor", "ngs_photo", "loci11", "loci11_photo", "loci11_photo_v2", "rpl_couple", "couple_analysis", "single_rpl"].includes(rtype)) {
     const imgtInput = el("input", { type: "text", placeholder: "e.g. 3.56.0", oninput: scheduleManualPreview });
     manualSpecialFields.imgt_release = imgtInput;
 
@@ -1387,12 +1411,41 @@ function _normalizeKirGeneVal(v) {
   return v;
 }
 
-function buildKirSection(col) {
+// Extra inputs of "KIR Genotyping (New Template)": haplotype overrides,
+// clinical implications and methodology. Blank / "Auto" = the report's default.
+function _buildKirV2Card(onChange) {
+  const opt = o => el("option", { value: o }, o === "Auto" ? "Auto (from marker genes)" : o);
+  const inputs = {
+    cen: el("select", { onchange: onChange }, KIR_CEN_OPTS.map(opt)),
+    tel: el("select", { onchange: onChange }, KIR_TEL_OPTS.map(opt)),
+    clinical: el("textarea", { oninput: onChange, placeholder: "One point per line. Leave blank for the standard text for the genotype." }),
+    methodology: el("input", { type: "text", oninput: onChange, placeholder: "PCR-SSP (Low Resolution)" }),
+  };
+  const card = el("div", { class: "card" }, [el("h3", {}, "New Template: Result Summary")]);
+  card.appendChild(el("div", { class: "field-grid" }, [
+    el("div", { class: "field" }, [el("label", {}, "Centromeric Haplotype"), inputs.cen]),
+    el("div", { class: "field" }, [el("label", {}, "Telomeric Haplotype"), inputs.tel]),
+    el("div", { class: "field full" }, [el("label", {}, "Methodology"), inputs.methodology]),
+    el("div", { class: "field full" }, [el("label", {}, "Clinical Implications"), inputs.clinical]),
+  ]));
+  return { card, inputs };
+}
+
+function _setKirV2Inputs(inputs, c) {
+  inputs.cen.value = c.kir_cen_override || "Auto";
+  inputs.tel.value = c.kir_tel_override || "Auto";
+  inputs.clinical.value = c.kir_clinical || "";
+  inputs.methodology.value = c.kir_methodology || "";
+}
+
+function buildKirSection(col, rtype) {
+  const isV2 = rtype === "kir_genotyping_v2";
   const patCard = el("div", { class: "card" }, [el("h3", {}, "Patient")]);
   const patGrid = el("div", { class: "field-grid" });
   const kir = { patient: {}, genes: {} };
   [["patient_name", "Patient Name"], ["gender_age", "Gender / Age"], ["pin", "PIN"], ["sample_number", "Sample Number"],
   ["hospital_mr_no", "Hospital MR No."], ["specimen", "Specimen"], ["hospital_clinic", "Hospital/Clinic"],
+  ...(isV2 ? [["referred_by", "Referring Clinician"]] : []),
   ["collection_date", "Collection Date"], ["receipt_date", "Receipt Date"], ["report_date", "Report Date"]
   ].forEach(([k, l]) => {
     const input = el("input", { type: "text", oninput: scheduleManualPreview });
@@ -1426,6 +1479,12 @@ function buildKirSection(col) {
     el("div", { class: "field full" }, [el("label", {}, "Interpretation"), interp]),
   ]));
   col.appendChild(gtCard);
+
+  if (isV2) {
+    const v2 = _buildKirV2Card(scheduleManualPreview);
+    kir.v2 = v2.inputs;
+    col.appendChild(v2.card);
+  }
 
   const kirRemCard = el("div", { class: "card" }, [el("h3", {}, "Remarks / Comments")]);
   const kirRemarksInput = el("textarea", { oninput: scheduleManualPreview });
@@ -1731,7 +1790,7 @@ function collectManualCase() {
     };
   }
 
-  if (rtype === "kir_genotyping") {
+  if (isKirRtype(rtype)) {
     const kir = manualSpecialFields.kir || { patient: {}, genes: {} };
     patient = emptyPerson({
       name: val(kir.patient.patient_name), gender_age: val(kir.patient.gender_age), pin: val(kir.patient.pin),
@@ -1740,16 +1799,24 @@ function collectManualCase() {
       collection_date: val(kir.patient.collection_date), receipt_date: val(kir.patient.receipt_date),
       report_date: val(kir.patient.report_date),
       remarks: val(kir.patient.remarks),
+      referred_by: val(kir.patient.referred_by),
     });
     patient.comments = val(kir.patient.comments);
     const genes = {};
     Object.entries(kir.genes || {}).forEach(([g, sel]) => genes[g] = sel.value);
-    return {
+    const kc = {
       report_type: rtype, nabl, with_logo: state.withLogo, signature_stamp: stamp, include_gsheet_link: state.withSheetLink,
       patient, donors: [], rpl_reference: {}, kir_genes: genes,
       kir_genotype_override: kir.genotypeOverride ? kir.genotypeOverride.value : "Auto",
       kir_interpretation: kir.interpretation ? kir.interpretation.value.trim() : "",
     };
+    if (kir.v2) {
+      kc.kir_cen_override = kir.v2.cen.value;
+      kc.kir_tel_override = kir.v2.tel.value;
+      kc.kir_clinical = kir.v2.clinical.value.trim();
+      kc.kir_methodology = kir.v2.methodology.value.trim();
+    }
+    return kc;
   }
 
   if (["pra_class1", "pra_class2", "mixed_pra"].includes(rtype)) {
@@ -1831,13 +1898,13 @@ function collectManualCase() {
 
   const c = { report_type: rtype, nabl, with_logo: state.withLogo, signature_stamp: stamp, include_gsheet_link: state.withSheetLink, patient, donors, rpl_reference: {} };
 
-  if ((rtype === "single_rpl" || rtype === "rpl_couple") && manualSpecialFields.rpl_hla_c) {
+  if (isRplRtype(rtype) && manualSpecialFields.rpl_hla_c) {
     c.rpl_reference = { hla_c_patient: manualSpecialFields.rpl_hla_c.value.trim() };
   }
-  if (rtype === "rpl_couple" && manualSpecialFields.rpl_hla_c_donor) {
+  if (isCoupleRtype(rtype) && manualSpecialFields.rpl_hla_c_donor) {
     c.rpl_reference.hla_c_donor = manualSpecialFields.rpl_hla_c_donor.value.trim();
   }
-  if (rtype === "rpl_couple" && manualSpecialFields.rpl_match_pct) {
+  if (isCoupleRtype(rtype) && manualSpecialFields.rpl_match_pct) {
     c.rpl_reference.match_pct_override = manualSpecialFields.rpl_match_pct.value.trim();
     c.rpl_reference.class2_pct_override = manualSpecialFields.rpl_class2_pct.value.trim();
   }
@@ -1913,7 +1980,7 @@ async function refreshManualPreview() {
     const c = collectManualCase();
     const isSab = c.report_type === "sab_class1" || c.report_type === "sab_class2";
 
-    if (c.report_type === "rpl_couple" && c.donors && c.donors[0] &&
+    if (isCoupleRtype(c.report_type) && c.donors && c.donors[0] &&
         manualSpecialFields.rpl_match_pct && manualSpecialFields.rpl_class2_pct) {
       const overallInput = manualSpecialFields.rpl_match_pct;
       const class2Input = manualSpecialFields.rpl_class2_pct;
@@ -2164,7 +2231,7 @@ function populateManualForm(c) {
     return;
   }
 
-  if (rtype === "kir_genotyping") {
+  if (isKirRtype(rtype)) {
     const kir = manualSpecialFields.kir;
     if (kir) {
       set(kir.patient.patient_name, p.name); set(kir.patient.gender_age, p.gender_age); set(kir.patient.pin, p.pin);
@@ -2175,6 +2242,8 @@ function populateManualForm(c) {
       if (c.kir_genes) Object.entries(kir.genes).forEach(([g, sel]) => { if (c.kir_genes[g]) sel.value = _normalizeKirGeneVal(c.kir_genes[g]); });
       if (kir.genotypeOverride && c.kir_genotype_override) kir.genotypeOverride.value = c.kir_genotype_override;
       if (kir.interpretation) set(kir.interpretation, c.kir_interpretation);
+      set(kir.patient.referred_by, p.referred_by);
+      if (kir.v2) _setKirV2Inputs(kir.v2, c);
     }
     scheduleManualPreview();
     return;
@@ -2236,7 +2305,7 @@ function populateManualForm(c) {
   if ((rtype === "ngs_photo" || rtype === "loci11_photo" || rtype === "loci11_photo_v2" || rtype === "single_luminex" || rtype === "single_hla_photo") && p.photo_bytes) manualPatientPhoto.bytes = p.photo_bytes;
 
   if (MULTI_DONOR_RTYPES.includes(rtype) && Array.isArray(c.donors)) {
-    const sectionTitle = rtype === "rpl_couple" ? "Spouse / Donor" : "Donor";
+    const sectionTitle = isCoupleRtype(rtype) ? "Spouse / Donor" : "Donor";
     while (manualDonorFields.length < c.donors.length) addManualDonorCard(rtype, sectionTitle);
     c.donors.forEach((d, i) => {
       const df = manualDonorFields[i];
@@ -2253,13 +2322,13 @@ function populateManualForm(c) {
     });
   }
 
-  if ((rtype === "single_rpl" || rtype === "rpl_couple") && manualSpecialFields.rpl_hla_c) {
+  if (isRplRtype(rtype) && manualSpecialFields.rpl_hla_c) {
     manualSpecialFields.rpl_hla_c.value = (c.rpl_reference && c.rpl_reference.hla_c_patient) || "";
   }
-  if (rtype === "rpl_couple" && manualSpecialFields.rpl_hla_c_donor) {
+  if (isCoupleRtype(rtype) && manualSpecialFields.rpl_hla_c_donor) {
     manualSpecialFields.rpl_hla_c_donor.value = (c.rpl_reference && c.rpl_reference.hla_c_donor) || "";
   }
-  if (rtype === "rpl_couple" && manualSpecialFields.rpl_match_pct) {
+  if (isCoupleRtype(rtype) && manualSpecialFields.rpl_match_pct) {
     const _ovMatch = (c.rpl_reference && c.rpl_reference.match_pct_override) || "";
     const _ovClass2 = (c.rpl_reference && c.rpl_reference.class2_pct_override) || "";
     manualSpecialFields.rpl_match_pct.value = _ovMatch;
@@ -2448,6 +2517,8 @@ function initBulkTab() {
     state.bulkSelected.clear();
     renderBulkList(); updateBulkSelectedCount();
   });
+  const pairBtn = document.getElementById("bulkPairCoupleBtn");
+  if (pairBtn) pairBtn.addEventListener("click", pairSelectedAsCouple);
   document.getElementById("bulkGenAllBtn").addEventListener("click", () => generateBulk("all"));
   document.getElementById("bulkGenSelectedBtn").addEventListener("click", () => generateBulk("selected"));
   document.getElementById("bulkGenCurrentBtn").addEventListener("click", () => generateBulk("current"));
@@ -2703,6 +2774,67 @@ function renderBulkList() {
     });
     listEl.appendChild(item);
   });
+}
+
+// Fields the Couple Analysis report prints once for the couple, taken from the
+// case's Patient Information card (never the spouse card). Collection and
+// receipt dates are per person and stay editable on both cards.
+const COUPLE_SHARED_FIELDS = ["diagnosis", "hospital_clinic", "referred_by", "specimen",
+  "report_date"];
+
+// "F / 43", "Female /37 years", "36 years/female" -> "F" | "M" | ""
+function _genderOf(person) {
+  const rel = String((person && person.relationship) || "").trim().toLowerCase();
+  if (rel === "wife") return "F";
+  if (rel === "husband") return "M";
+  const toks = String((person && person.gender_age) || "").toLowerCase().split(/[\s\/,]+/);
+  if (toks.some(t => t === "f" || t === "female")) return "F";
+  if (toks.some(t => t === "m" || t === "male")) return "M";
+  return "";
+}
+
+// Patient-list CSVs carry one row per person with nothing linking spouses, so
+// the wife and husband arrive as two single-person cases. Merge the two ticked
+// cases into one Couple Analysis case: wife as the patient, husband as donor.
+function pairSelectedAsCouple() {
+  const idxs = Array.from(state.bulkSelected).sort((a, b) => a - b);
+  if (idxs.length !== 2) {
+    showToast("Tick exactly two patients (the wife and the husband) to pair them.", "error");
+    return;
+  }
+  const [c1, c2] = idxs.map(i => state.bulkCases[i]);
+  if ((c1.donors || []).length || (c2.donors || []).length) {
+    showToast("One of the selected cases already has a spouse/donor. Pair two single-person cases.", "error");
+    return;
+  }
+  const g1 = _genderOf(c1.patient), g2 = _genderOf(c2.patient);
+  if (g1 && g1 === g2) {
+    showToast("Both selected patients have the same gender. Check the Gender / Age field.", "error");
+    return;
+  }
+  const [wifeCase, husbandCase] = (g1 === "M" || g2 === "F") ? [c2, c1] : [c1, c2];
+  const wife = { ...wifeCase.patient, relationship: wifeCase.patient.relationship || "Wife" };
+  const husband = { ...husbandCase.patient, relationship: husbandCase.patient.relationship || "Husband" };
+  // Couple-level fields print once and are read from the wife's card only;
+  // fill any she is missing from the husband's record.
+  COUPLE_SHARED_FIELDS.forEach(k => { if (!String(wife[k] || "").trim() && husband[k]) wife[k] = husband[k]; });
+
+  const merged = { ...wifeCase, report_type: "couple_analysis", patient: wife, donors: [husband], rpl_reference: {} };
+
+  // Rebuild the list (merged case takes the first slot) and remap selection.
+  const [a, b] = idxs;
+  const newCases = [], oldToNew = {};
+  state.bulkCases.forEach((c, i) => {
+    if (i === b) return;
+    oldToNew[i] = newCases.length;
+    newCases.push(i === a ? merged : c);
+  });
+  state.bulkCases = newCases;
+  state.bulkSelected = new Set([oldToNew[a]]);
+  state.bulkCurrentIndex = -1;
+  renderBulkList();
+  selectBulkCase(oldToNew[a]);
+  showToast(`Paired ${wife.name || "wife"} + ${husband.name || "husband"} as a Couple Analysis case.`, "success");
 }
 
 function toggleBulkSelect(i, isChecked) {
@@ -2986,6 +3118,7 @@ function renderBulkKirEditor(editCol, c, i) {
   const PAT_KIR = [["patient_name", "Patient Name"], ["gender_age", "Gender / Age"], ["pin", "PIN"],
   ["sample_number", "Sample Number"], ["hospital_mr_no", "Hospital MR No"],
   ["specimen", "Specimen"], ["hospital_clinic", "Hospital/Clinic"],
+  ...(c.report_type === "kir_genotyping_v2" ? [["referred_by", "Referring Clinician"]] : []),
   ["collection_date", "Collection Date"], ["receipt_date", "Receipt Date"], ["report_date", "Report Date"]];
   editCol.appendChild(_buildBulkPatientCard(p, PAT_KIR, refresh));
 
@@ -3016,6 +3149,18 @@ function renderBulkKirEditor(editCol, c, i) {
   gtGrid.appendChild(el("div", { class: "field full" }, [el("label", {}, "Interpretation"), interpTA]));
   gtCard.appendChild(gtGrid);
   editCol.appendChild(gtCard);
+
+  if (c.report_type === "kir_genotyping_v2") {
+    const v2 = _buildKirV2Card(() => {
+      c.kir_cen_override = v2.inputs.cen.value;
+      c.kir_tel_override = v2.inputs.tel.value;
+      c.kir_clinical = v2.inputs.clinical.value.trim();
+      c.kir_methodology = v2.inputs.methodology.value.trim();
+      refresh();
+    });
+    _setKirV2Inputs(v2.inputs, c);
+    editCol.appendChild(v2.card);
+  }
 
   const kirRemCard = el("div", { class: "card" }, [el("h3", {}, "Remarks / Comments")]);
   const kirRemarksTA = el("textarea", { value: p.remarks || "" });
@@ -3247,7 +3392,7 @@ function renderBulkEditor(i) {
     renderBulkLuminexEditor(editCol, c, i);
     return;
   }
-  if (c.report_type === "kir_genotyping") {
+  if (isKirRtype(c.report_type)) {
     renderBulkKirEditor(editCol, c, i);
     return;
   }
@@ -3288,6 +3433,10 @@ function renderBulkEditor(i) {
   }
 
   const card = el("div", { class: "card" }, [el("h3", {}, "Patient Information")]);
+  if (c.report_type === "couple_analysis") {
+    card.appendChild(el("div", { style: "font-size:11px; color:var(--text-muted); margin:-4px 0 8px;" },
+      "Couple Analysis: Diagnosis (Indication), Hospital / Clinic, Specimen and Report Date are taken from this card. Collection and receipt dates are printed separately for each partner."));
+  }
   const grid = el("div", { class: "field-grid" });
   const fields = {};
   PAT_FIELDS.forEach(([key, label]) => {
@@ -3320,7 +3469,7 @@ function renderBulkEditor(i) {
   }
   editCol.appendChild(card);
 
-  const _hlaRtypes = ["single_hla","single_hla_photo","transplant_donor","ngs_photo","loci11","loci11_photo","loci11_photo_v2","rpl_couple","single_rpl","hla_c","single_locus","single_luminex"];
+  const _hlaRtypes = ["single_hla","single_hla_photo","transplant_donor","ngs_photo","loci11","loci11_photo","loci11_photo_v2","rpl_couple","couple_analysis","single_rpl","hla_c","single_locus","single_luminex"];
   if (p.hla && _hlaRtypes.includes(c.report_type)) {
     const hlaCard = el("div", { class: "card" }, [el("h3", {}, "HLA Results")]);
     hlaCard.appendChild(buildHlaGrid(p.hla));
@@ -3330,7 +3479,7 @@ function renderBulkEditor(i) {
   (c.donors || []).forEach((d, di) => {
     const dCard = el("div", { class: "card" });
     const dHdr = el("div", { style: "display:flex; align-items:center; justify-content:space-between; margin-bottom:6px;" }, [
-      el("h3", { style: "margin:0;" }, `Donor ${di + 1}: ${d.name || ""}`),
+      el("h3", { style: "margin:0;" }, (c.report_type === "couple_analysis" ? `Husband: ${d.name || ""}` : `Donor ${di + 1}: ${d.name || ""}`)),
     ]);
     if (MULTI_DONOR_RTYPES.includes(c.report_type)) {
       const rmBtn = el("button", {
@@ -3354,6 +3503,9 @@ function renderBulkEditor(i) {
       d.receipt_date = patient.receipt_date || d.receipt_date;
       d.report_date = patient.report_date || d.report_date;
       if (patient.hla) d.hla = { ...patient.hla };
+      // Full (4-field) calls: Couple Analysis prints from these.
+      if (patient.hla_full) d.hla_full = JSON.parse(JSON.stringify(patient.hla_full));
+      else delete d.hla_full;
       renderBulkEditor(i);
       scheduleBulkPreview(i);
     });
@@ -3382,6 +3534,7 @@ function renderBulkEditor(i) {
         if (key === "name" || key === "match") refreshBulkNgsAutoInterp();
         scheduleBulkPreview(i);
       });
+      if (c.report_type === "couple_analysis" && COUPLE_SHARED_FIELDS.includes(key)) return;
       dgrid.appendChild(el("div", { class: "field" + (isRemarks ? " full" : "") }, [el("label", {}, label), input]));
     });
     dCard.appendChild(dgrid);
@@ -3426,6 +3579,9 @@ function renderBulkEditor(i) {
         receipt_date: patient.receipt_date || "",
         report_date: patient.report_date || "",
         hla: patient.hla ? { ...patient.hla } : emptyHla(),
+        // Keep the software's full (4-field) calls too -- Couple Analysis and
+        // the allele-detail workbook print from these, not the 3-field "hla".
+        ...(patient.hla_full ? { hla_full: JSON.parse(JSON.stringify(patient.hla_full)) } : {}),
       }));
       renderBulkEditor(i);
       scheduleBulkPreview(i);
@@ -3433,9 +3589,9 @@ function renderBulkEditor(i) {
     editCol.appendChild(addDonorRow);
   }
 
-  if (c.report_type === "single_rpl" || c.report_type === "rpl_couple") {
-    const rplRefCard = el("div", { class: "card" }, [el("h3", {}, [el("i", { class: "fas fa-dna" }), " RPL Reference"])]);
-    const hlaCLabel = c.report_type === "rpl_couple" ? "HLA-C Type (Maternal)" : "HLA-C Type (Maternal/Paternal)";
+  if (isRplRtype(c.report_type)) {
+    const rplRefCard = el("div", { class: "card" }, [el("h3", {}, [el("i", { class: "fas fa-dna" }), c.report_type === "couple_analysis" ? " Couple HLA Summary" : " RPL Reference"])]);
+    const hlaCLabel = isCoupleRtype(c.report_type) ? "HLA-C Type (Maternal)" : "HLA-C Type (Maternal/Paternal)";
     const hlaCInput = el("input", { type: "text",
       placeholder: "e.g. C1, C2 (leave blank to auto-detect from HLA-C alleles)",
       value: (c.rpl_reference && c.rpl_reference.hla_c_patient) || "" });
@@ -3447,7 +3603,7 @@ function renderBulkEditor(i) {
     const rplFieldRows = [
       el("div", { class: "field full" }, [el("label", {}, hlaCLabel), hlaCInput]),
     ];
-    if (c.report_type === "rpl_couple") {
+    if (isCoupleRtype(c.report_type)) {
       const hlaCDonorInput = el("input", { type: "text",
         placeholder: "e.g. C1, C2 (leave blank to auto-detect from HLA-C alleles)",
         value: (c.rpl_reference && c.rpl_reference.hla_c_donor) || "" });
@@ -3503,7 +3659,7 @@ function renderBulkEditor(i) {
     editCol.appendChild(interpCard);
   }
 
-  if (["single_hla", "single_hla_photo", "transplant_donor", "ngs_photo", "loci11", "loci11_photo", "loci11_photo_v2", "rpl_couple", "single_rpl"].includes(c.report_type)) {
+  if (["single_hla", "single_hla_photo", "transplant_donor", "ngs_photo", "loci11", "loci11_photo", "loci11_photo_v2", "rpl_couple", "couple_analysis", "single_rpl"].includes(c.report_type)) {
     const imgtInput = el("input", { type: "text", placeholder: "e.g. 3.56.0" });
     imgtInput.value = c.imgt_release || "";
     imgtInput.addEventListener("input", () => { c.imgt_release = imgtInput.value; scheduleBulkPreview(i); });
@@ -3565,9 +3721,30 @@ function renderBulkEditor(i) {
 
 }
 
+// Donors added before full (4-field) calls were copied across, or saved in an
+// older draft, carry only the 3-field "hla". Recover "hla_full" from the
+// same person's own case in the list (matched by PIN / sample number / name)
+// as long as that case's 3-field alleles still agree with the donor's.
+function _restoreDonorHlaFull(c) {
+  (c.donors || []).forEach(d => {
+    if (!d || (d.hla_full && Object.keys(d.hla_full).length)) return;
+    const keyOf = p => [p.pin, p.sample_number, p.name].map(x => String(x || "").trim().toUpperCase());
+    const [dp, ds, dn] = keyOf(d);
+    const src = (state.bulkCases || []).map(x => x.patient).find(p => {
+      if (!p || !p.hla_full || p === c.patient) return false;
+      const [pp, ps, pn] = keyOf(p);
+      return (dp && dp !== "NA" && dp === pp) || (ds && ds !== "NA" && ds === ps) || (dn && dn === pn);
+    });
+    if (src && JSON.stringify(src.hla || {}) === JSON.stringify(d.hla || {})) {
+      d.hla_full = JSON.parse(JSON.stringify(src.hla_full));
+    }
+  });
+}
+
 async function previewBulkCase(i) {
   const c = state.bulkCases[i];
   if (!c) return;
+  _restoreDonorHlaFull(c);
   const statusEl = document.getElementById("bulkPreviewStatus");
   const body = document.getElementById("bulkPreviewBody");
   _pdfTokens["bulk"] = (_pdfTokens["bulk"] || 0) + 1;
@@ -3613,6 +3790,7 @@ async function generateBulk(mode) {
   }
   if (!indices.length) { showToast("No cases to generate.", "error"); return; }
   const cases = indices.map(i => state.bulkCases[i]);
+  cases.forEach(_restoreDonorHlaFull);
   const outputInput = document.getElementById("bulkOutputInput");
   const dirHandle = outputInput && _dirHandles[outputInput.id];
   const outputDir = val(outputInput);
@@ -3620,7 +3798,10 @@ async function generateBulk(mode) {
     showToast("Select an output folder before generating.", "error");
     return;
   }
-  const withLogo = checked(document.getElementById("bulkLogoChk"));
+  // Same source as the preview and Single Entry export: the Logo dropdown.
+  // (The hidden bulkLogoChk started unticked and was only synced when the
+  // dropdown was *changed*, so a default "With Logo" exported without it.)
+  const withLogo = state.withLogo;
   const stamp = checked(document.getElementById("globalStampChk"));
   const nabl = checked(document.getElementById("globalNablChk"));
 

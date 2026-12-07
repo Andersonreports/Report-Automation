@@ -15,6 +15,7 @@ from reportlab.platypus import (
     SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
     Image, HRFlowable, PageBreak, PageBreakIfNotEmpty, KeepTogether, Indenter
 )
+from reportlab.platypus.flowables import Flowable as _Flowable
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfbase.pdfmetrics import registerFontFamily
@@ -1023,7 +1024,8 @@ def _qr_reserve(report_type: str) -> float:
     """
     return (QR_ZONE / 2 if report_type in ("ngs_photo", "transplant_donor", "loci11",
                                             "loci11_photo", "loci11_photo_v2",
-                                            "single_luminex", "single_hla_photo")
+                                            "single_luminex", "single_hla_photo",
+                                            "couple_analysis", "kir_genotyping_v2")
             else QR_ZONE)
 
 
@@ -2694,6 +2696,624 @@ def _build_rpl_couple(case: dict, S: dict) -> list:
 
     return elems
 
+
+# ---------------------------------------------------------------------------
+# Couple Analysis (HLA Typing – Couple Analysis) – light-blue card layout
+#
+# Every size below is taken from the reference design
+# (assets/image_2026-11-04_13-32-17.png) in *reference pixels*: the design's
+# content block is 1008 px wide, which maps onto CONTENT_W. Vertical sizes and
+# font sizes are multiplied by a single scale factor chosen so the whole page
+# fits the letterhead's content frame, keeping the reference proportions.
+# Fonts follow the house style of the other HLA reports: Gill Sans MT Bold for
+# the title, Segoe UI (bold / semibold / regular) for everything else.
+# ---------------------------------------------------------------------------
+
+C_CA_NAVY     = colors.HexColor("#14305C")   # headings, labels
+C_CA_TEXT     = colors.HexColor("#1F2733")   # values
+C_CA_ACCENT   = colors.HexColor("#1C62B0")   # big figures, HLA-C alleles
+C_CA_ICON     = colors.HexColor("#1F5A9E")
+C_CA_BAR_L    = colors.HexColor("#D3E5F6")   # section bar gradient (left -> right)
+C_CA_BAR_R    = colors.HexColor("#C4DCF2")
+C_CA_FILL     = colors.HexColor("#E6F0FA")   # header row / label column / strips
+C_CA_FILL_2   = colors.HexColor("#EEF5FC")
+C_CA_LINE     = colors.HexColor("#C5DAEE")   # grid lines
+C_CA_BOX      = colors.HexColor("#A9C9E8")   # card outlines
+C_CA_DIVIDER  = colors.HexColor("#3E5378")   # short dark dividers inside cards
+
+COUPLE_SHARING_CUTOFF = ">50%"
+_CA_REF_W = 1008.0          # reference content width (px)
+
+
+def _ca_fonts() -> dict:
+    """Register the Couple Analysis fonts (idempotent) and return their names.
+    'serif' / 'serif_bold' are the heading/caption roles (now Segoe UI)."""
+    for name, fname in (("SegoeUI-Semibold", "SEGUISB.TTF"),):
+        if name in _REGISTERED:
+            continue
+        path = os.path.join(_FONTS_DIR, fname)
+        if os.path.exists(path):
+            try:
+                pdfmetrics.registerFont(TTFont(name, path))
+                _REGISTERED.add(name)
+            except Exception:
+                pass
+    return {
+        "title":      _f("GillSansMT-Bold",   "Helvetica-Bold"),
+        "serif":      _f("SegoeUI",           "Helvetica"),
+        "serif_bold": _f("SegoeUI-Bold",      "Helvetica-Bold"),
+        "sans":       _f("SegoeUI",           "Helvetica"),
+        "sans_semi":  _f("SegoeUI-Semibold",  _f("SegoeUI-Bold", "Helvetica-Bold")),
+        "sans_bold":  _f("SegoeUI-Bold",      "Helvetica-Bold"),
+    }
+
+
+_CA_FETUS_ICON = os.path.join(os.path.dirname(__file__), "assets", "hla", "couple_fetus_icon.png")
+# Illustrations for the three Couple HLA Summary stats (cut from the lab's
+# "Genetics and HLA Matching" infographic, transparent background).
+_CA_STAT_IMAGES = {
+    k: os.path.join(os.path.dirname(__file__), "assets", "hla", f"couple_stat_{k}.png")
+    for k in ("alleles", "couple", "immune")
+}
+
+
+def _ca_draw_icon(c, kind: str, x: float, y: float, s: float, color=None):
+    """Line-art icon of size s with its lower-left corner at (x, y)."""
+    import math
+    c.saveState()
+    c.translate(x, y)
+    col = color or C_CA_ICON
+    c.setStrokeColor(col)
+    c.setFillColor(col)
+    c.setLineWidth(max(0.7, s * 0.065))
+    c.setLineCap(1)
+    c.setLineJoin(1)
+    if kind == "female":
+        r = s * 0.25
+        cx, cy = s / 2, s * 0.68
+        c.circle(cx, cy, r, stroke=1, fill=0)
+        c.line(cx, cy - r, cx, s * 0.02)
+        c.line(cx - s * 0.16, s * 0.20, cx + s * 0.16, s * 0.20)
+    elif kind == "male":
+        r = s * 0.25
+        cx, cy = s * 0.38, s * 0.38
+        c.circle(cx, cy, r, stroke=1, fill=0)
+        d = r * 0.7071
+        tip = s * 0.94
+        c.line(cx + d, cy + d, tip, tip)
+        c.line(tip, tip, tip - s * 0.30, tip)
+        c.line(tip, tip, tip, tip - s * 0.30)
+    elif kind in ("calendar", "calendar_check"):
+        c.roundRect(s * 0.08, s * 0.06, s * 0.84, s * 0.76, s * 0.10, stroke=1, fill=0)
+        c.line(s * 0.08, s * 0.60, s * 0.92, s * 0.60)
+        c.line(s * 0.30, s * 0.72, s * 0.30, s * 0.94)
+        c.line(s * 0.70, s * 0.72, s * 0.70, s * 0.94)
+        if kind == "calendar_check":
+            p = c.beginPath()
+            p.moveTo(s * 0.33, s * 0.34)
+            p.lineTo(s * 0.46, s * 0.22)
+            p.lineTo(s * 0.68, s * 0.46)
+            c.drawPath(p, stroke=1, fill=0)
+        else:
+            for yy in (0.44, 0.27):
+                c.line(s * 0.24, s * yy, s * 0.76, s * yy)
+    elif kind == "document":
+        p = c.beginPath()
+        p.moveTo(s * 0.18, s * 0.04)
+        p.lineTo(s * 0.82, s * 0.04)
+        p.lineTo(s * 0.82, s * 0.70)
+        p.lineTo(s * 0.58, s * 0.96)
+        p.lineTo(s * 0.18, s * 0.96)
+        p.close()
+        c.drawPath(p, stroke=1, fill=0)
+        p = c.beginPath()
+        p.moveTo(s * 0.58, s * 0.96)
+        p.lineTo(s * 0.58, s * 0.70)
+        p.lineTo(s * 0.82, s * 0.70)
+        c.drawPath(p, stroke=1, fill=0)
+        for yy in (0.56, 0.42, 0.28, 0.14):
+            c.line(s * 0.32, s * yy, s * 0.68, s * yy)
+    elif kind == "dna":
+        steps = 28
+        for phase in (0, math.pi):
+            p = c.beginPath()
+            for i in range(steps + 1):
+                yy = s * 0.03 + s * 0.94 * i / steps
+                xx = s / 2 + s * 0.26 * math.cos(phase + i / steps * 2 * math.pi)
+                (p.moveTo if i == 0 else p.lineTo)(xx, yy)
+            c.drawPath(p, stroke=1, fill=0)
+        c.setLineWidth(max(0.6, s * 0.035))
+        for i in range(2, steps - 1, 3):
+            yy = s * 0.03 + s * 0.94 * i / steps
+            dx = s * 0.26 * math.cos(i / steps * 2 * math.pi)
+            if abs(dx) > s * 0.06:
+                c.line(s / 2 - dx, yy, s / 2 + dx, yy)
+    elif kind == "couple":
+        for cx in (s * 0.26, s * 0.74):
+            c.circle(cx, s * 0.80, s * 0.12, stroke=1, fill=0)
+            p = c.beginPath()
+            p.moveTo(cx - s * 0.20, s * 0.38)
+            p.curveTo(cx - s * 0.20, s * 0.66, cx + s * 0.20, s * 0.66, cx + s * 0.20, s * 0.38)
+            c.drawPath(p, stroke=1, fill=0)
+        yy = s * 0.16
+        c.line(s * 0.32, yy, s * 0.68, yy)
+        for x0, dx in ((s * 0.32, 1), (s * 0.68, -1)):
+            c.line(x0, yy, x0 + dx * s * 0.07, yy + s * 0.06)
+            c.line(x0, yy, x0 + dx * s * 0.07, yy - s * 0.06)
+    elif kind == "pregnancy" and os.path.exists(_CA_FETUS_ICON):
+        # Exact icon cut from the reference design (transparent PNG).
+        c.drawImage(_CA_FETUS_ICON, 0, 0, width=s, height=s, mask="auto",
+                    preserveAspectRatio=True)
+    elif kind == "pregnancy":
+        # Solid curled fetus inside an outline circle: bean-shaped body, head
+        # overlapping at the top-left (white rim separates them), white crease
+        # for the tucked leg. Solid shapes stay legible at small sizes.
+        c.circle(s / 2, s / 2, s * 0.47, stroke=1, fill=0)
+        c.saveState()                                                  # body
+        c.translate(s * 0.555, s * 0.415)
+        c.rotate(-35)
+        c.ellipse(-s * 0.235, -s * 0.165, s * 0.235, s * 0.165, stroke=0, fill=1)
+        c.restoreState()
+        c.setStrokeColor(colors.white)                                 # head
+        c.setLineWidth(max(0.5, s * 0.03))
+        c.circle(s * 0.40, s * 0.625, s * 0.155, stroke=1, fill=1)
+        c.setLineWidth(max(0.5, s * 0.035))                            # leg crease
+        p = c.beginPath()
+        p.moveTo(s * 0.45, s * 0.30)
+        p.curveTo(s * 0.56, s * 0.28, s * 0.66, s * 0.34, s * 0.66, s * 0.46)
+        c.drawPath(p, stroke=1, fill=0)
+    c.restoreState()
+
+
+def _ca_round_fill(c, x, y, w, h, r, left, right=None, stroke=None, stroke_w=0.6):
+    """Rounded rectangle filled with a left->right gradient, optional outline."""
+    c.saveState()
+    p = c.beginPath()
+    p.roundRect(x, y, w, h, r)
+    c.clipPath(p, stroke=0, fill=0)
+    if right is None or right == left:
+        c.setFillColor(left)
+        c.rect(x, y, w, h, stroke=0, fill=1)
+    else:
+        c.linearGradient(x, y, x + w, y, (left, right), extend=True)
+    c.restoreState()
+    if stroke is not None:
+        c.saveState()
+        c.setStrokeColor(stroke)
+        c.setLineWidth(stroke_w)
+        c.roundRect(x, y, w, h, r, stroke=1, fill=0)
+        c.restoreState()
+
+
+class _CaIcon(_Flowable):
+    def __init__(self, kind: str, size: float, color=None):
+        super().__init__()
+        self.kind, self.size, self.color = kind, size, color
+
+    def wrap(self, aw, ah):
+        return self.size, self.size
+
+    def draw(self):
+        _ca_draw_icon(self.canv, self.kind, 0, 0, self.size, self.color)
+
+
+class _CaBar(_Flowable):
+    """Rounded light-blue section heading bar."""
+
+    def __init__(self, text, width, height, font, size, pad):
+        super().__init__()
+        self.text, self.width, self.height = text, width, height
+        self.font, self.size, self.pad = font, size, pad
+
+    def wrap(self, aw, ah):
+        return self.width, self.height
+
+    def draw(self):
+        c = self.canv
+        _ca_round_fill(c, 0, 0, self.width, self.height, self.height * 0.24,
+                       C_CA_BAR_L, C_CA_BAR_R, stroke=colors.HexColor("#BCD5EE"), stroke_w=0.5)
+        c.setFillColor(C_CA_NAVY)
+        c.setFont(self.font, self.size)
+        c.drawString(self.pad, (self.height - self.size * 0.70) / 2, self.text)
+
+
+class _CaCanvasBlock(_Flowable):
+    """Fixed-size block drawn by a callback: fn(canvas, width, height)."""
+
+    def __init__(self, width, height, fn):
+        super().__init__()
+        self.width, self.height, self.fn = width, height, fn
+
+    def wrap(self, aw, ah):
+        return self.width, self.height
+
+    def draw(self):
+        self.fn(self.canv, self.width, self.height)
+
+
+def _ca_is_male(person: dict) -> bool:
+    g = _normalize_age(person.get("gender_age", "") or "").lower()
+    rel = (person.get("relationship", "") or "").strip().lower()
+    if rel in ("husband", "spouse (husband)"):
+        return True
+    if rel == "wife":
+        return False
+    parts = [p.strip() for p in g.split("/")]
+    return any(p.startswith("m") for p in parts)
+
+
+def _ca_hla_c_display(val: str) -> str:
+    """'C1,C2' / 'C1, C2' -> 'C1 C2'."""
+    v = _clean_display(val or "")
+    if not v or v == MISSING:
+        return MISSING
+    toks = sorted(t for t in re.split(r"[\s,/]+", v) if t)
+    return " ".join(toks) if toks else MISSING
+
+
+def _xml_escape_attr(s: str) -> str:
+    from xml.sax.saxutils import escape
+    return escape(s, {'"': "&quot;"})
+
+
+def _ca_full_allele(person: dict, locus: str, idx: int) -> str:
+    """Reported allele at full (up to 4-field) resolution, prefix stripped.
+
+    "hla" holds the reported call truncated to 3 fields (shared by all RPL
+    reports); "hla_full" holds the software's full calls for the same
+    position. Use the first full call that extends the reported one
+    (24:02:05 -> 24:02:05:01). If none does -- no full data, or the allele was
+    edited by hand -- print the reported value unchanged."""
+    pair = (person.get("hla") or {}).get(locus) or []
+    rep = _strip_prefix(pair[idx]) if idx < len(pair) and pair[idx] else ""
+    if not rep or rep in ("-", MISSING):
+        return rep or MISSING
+    full_pair = (person.get("hla_full") or {}).get(locus) or []
+    cands = full_pair[idx] if idx < len(full_pair) else []
+    if isinstance(cands, str):
+        cands = [cands]
+    # A homozygous locus can store its full call(s) on the first position only.
+    if not cands and idx == 1 and full_pair:
+        cands = full_pair[0] if not isinstance(full_pair[0], str) else [full_pair[0]]
+    rep_f = rep.split(":")
+    for cand in cands or []:
+        cf = _strip_prefix(str(cand or "")).split(":")
+        if len(cf) > len(rep_f) and cf[:len(rep_f)] == rep_f:
+            return ":".join(cf)
+    return rep
+
+
+def _ca_age_gender(gender_age: str) -> str:
+    """Reference order is '36 Years / Female' (age first)."""
+    norm = _normalize_age(gender_age or "")
+    parts = [p.strip() for p in norm.split("/") if p.strip()]
+    if len(parts) == 2 and parts[0].lower() in ("male", "female"):
+        parts = [parts[1], parts[0]]
+    return " / ".join(parts) if parts else ""
+
+
+def _ca_draw_lines(c, lines, x, y_top, font, size, leading, color, align="left"):
+    """Draw text lines downward from y_top (baseline of first line = y_top - size*0.8)."""
+    c.setFont(font, size)
+    c.setFillColor(color)
+    y = y_top - size * 0.80
+    for ln in lines:
+        if align == "center":
+            c.drawCentredString(x, y, ln)
+        else:
+            c.drawString(x, y, ln)
+        y -= leading
+
+
+def _ca_story(case: dict, k: float) -> list:
+    """Build the page at scale k (1.0 = reference proportions at full width)."""
+    F = _ca_fonts()
+    patient = case.get("patient", {}) or {}
+    donors  = case.get("donors", []) or []
+    donor   = donors[0] if donors else {}
+    rpl_ref = case.get("rpl_reference", {}) or {}
+
+    swap = _ca_is_male(patient) and not (donor and _ca_is_male(donor))
+    female, male = (donor, patient) if swap else (patient, donor)
+    hla_c_female = rpl_ref.get("hla_c_donor" if swap else "hla_c_patient", "")
+    hla_c_male   = rpl_ref.get("hla_c_patient" if swap else "hla_c_donor", "")
+
+    W  = CONTENT_W - 12              # frame's usable width (6 pt padding each side)
+    hx = W / _CA_REF_W                 # horizontal pt per reference px
+    v  = hx * k                        # vertical / font pt per reference px
+
+    def ps(name, font, px, color=C_CA_TEXT, align=TA_CENTER, lead=1.22):
+        return ParagraphStyle(name, fontName=font, fontSize=px * v, leading=px * v * lead,
+                              textColor=color, alignment=align)
+
+    lbl_s    = ps("_ca_lbl", F["sans_semi"], 21, C_CA_NAVY, TA_LEFT)
+    val_s    = ps("_ca_val", F["sans"], 21)
+    gender_s = ps("_ca_gen", F["serif_bold"], 23.5, C_CA_NAVY, TA_LEFT)
+    th_s     = ps("_ca_th", F["serif_bold"], 20.5, C_CA_NAVY)
+    who_s    = ps("_ca_who", F["sans_semi"], 19.5, C_CA_NAVY, TA_LEFT, 1.15)
+    allele_s = ps("_ca_al", F["sans"], 19, C_CA_TEXT, TA_CENTER, 1.32)
+    rem_s    = ps("_ca_rem", F["sans"], 18, C_CA_TEXT, TA_LEFT, 1.3)
+
+    def _shared(key, default=""):
+        if key in patient and patient.get(key) is not None:
+            return str(patient.get(key) or "").strip() or default
+        return str(donor.get(key) or "").strip() or default
+
+    def V(t, is_name=False):
+        return Paragraph(_title_case(_clean_display(t), is_name=is_name), val_s)
+
+    def R(t):
+        return Paragraph(_clean_display(t), val_s)
+
+    def ID(t):
+        # IDs / codes print in capitals so a lowercase entry doesn't look
+        # smaller than the (capitalised) neighbouring rows.
+        return Paragraph(_clean_display(str(t or "").strip().upper()), val_s)
+
+    elems = []
+
+    # ---- Title -------------------------------------------------------------
+    title_s = ps("_ca_title", F["title"], 37, C_CA_NAVY, TA_CENTER, 1.2)
+    elems.append(Paragraph("HLA Typing – Couple Analysis", title_s))
+    elems.append(Spacer(1, 16 * v))
+
+    def bar(text):
+        return _CaBar(text, W, 50 * v, F["serif_bold"], 29 * v, 16 * hx)
+
+    # ---- Patient Information ----------------------------------------------
+    # No section bar here: the table's own header row carries the title
+    # ("Patient Details" over the label column), so it doesn't float alone.
+
+    lbl_w = 267 * hx
+    col_w = (W - lbl_w) / 2
+
+    def gender_head(kind, text):
+        icon = 30 * v
+        tw = pdfmetrics.stringWidth(text, F["serif_bold"], 23.5 * v)
+        t = Table([[_CaIcon(kind, icon), Paragraph(text, gender_s)]],
+                  colWidths=[icon + 12 * hx, tw + 4])
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                               ("TOPPADDING", (0, 0), (-1, -1), 0),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+        t.hAlign = "CENTER"
+        return t
+
+    per = [[Paragraph("Patient Details", gender_s),
+            gender_head("female", "Female (Wife)"), gender_head("male", "Male (Husband)")]]
+    for lbl, fn in (
+        ("Name",          lambda p: V(p.get("name", ""), is_name=True)),
+        ("Hospital ID",   lambda p: ID(p.get("hospital_mr_no", "") or "NA")),
+        ("PIN",           lambda p: ID(p.get("pin", ""))),
+        ("Sample Number", lambda p: ID(p.get("sample_number", ""))),
+        ("Age / Gender",  lambda p: R(_ca_age_gender(p.get("gender_age", "")))),
+        # Each partner's sample is drawn and received separately.
+        ("Collection Date",     lambda p: R(_clean_display(p.get("collection_date", "")) or MISSING)),
+        ("Sample Receipt Date", lambda p: R(_clean_display(p.get("receipt_date", "")) or MISSING)),
+    ):
+        per.append([Paragraph(lbl, lbl_s), fn(female), fn(male)])
+
+    row_h = 36 * v
+    pad_l = 24 * hx
+    per_t = Table(per, colWidths=[lbl_w, col_w, col_w],
+                  rowHeights=[55 * v] + [None] * (len(per) - 1))
+    per_t.setStyle(TableStyle([
+        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING",    (0, 1), (-1, -1), 6.5 * v),
+        ("BOTTOMPADDING", (0, 1), (-1, -1), 6.5 * v),
+        ("TOPPADDING",    (0, 0), (-1, 0), 0),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 0),
+        ("LEFTPADDING",   (0, 0), (0, -1), pad_l),
+        # Header row (including the top-left corner over the label column)
+        # is filled and outlined, so the table is a closed rectangle with no
+        # empty notch under the section bar.
+        ("BACKGROUND",    (0, 0), (-1, 0), C_CA_FILL),
+        ("BACKGROUND",    (0, 1), (0, -1), C_CA_FILL),
+        ("BOX",           (0, 0), (-1, -1), 0.6, C_CA_LINE),
+        ("LINEABOVE",     (0, 1), (-1, -1), 0.6, C_CA_LINE),
+        ("LINEBEFORE",    (1, 0), (-1, -1), 0.6, C_CA_LINE),
+    ]))
+    elems.append(per_t)
+    elems.append(Spacer(1, 10 * v))
+
+    specimen = _shared("specimen", "Blood - EDTA").replace(" - ", " – ")
+    shared = [
+        [Paragraph("Indication", lbl_s),        V(_shared("diagnosis", "RPL"))],
+        [Paragraph("Hospital / Clinic", lbl_s), V(_shared("hospital_clinic"), is_name=True)],
+        [Paragraph("Specimen", lbl_s),          V(specimen)],
+        [Paragraph("Report Date", lbl_s),       V(_clean_display(_shared("report_date")) or MISSING)],
+    ]
+    sh_t = Table(shared, colWidths=[lbl_w, W - lbl_w])
+    sh_t.setStyle(TableStyle([
+        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING",    (0, 0), (-1, -1), 6.5 * v),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 6.5 * v),
+        ("LEFTPADDING",   (0, 0), (0, -1), pad_l),
+        ("BACKGROUND",    (0, 0), (0, -1), C_CA_FILL),
+        ("LINEBELOW",     (0, 0), (-1, -1), 0.6, C_CA_LINE),
+        ("LINEABOVE",     (0, 0), (-1, 0), 0.6, C_CA_LINE),
+        ("LINEBEFORE",    (1, 0), (1, -1), 0.6, C_CA_LINE),
+        ("LINEBEFORE",    (0, 0), (0, -1), 0.6, C_CA_LINE),
+        ("LINEAFTER",     (-1, 0), (-1, -1), 0.6, C_CA_LINE),
+    ]))
+    elems.append(sh_t)
+    elems.append(Spacer(1, 35 * v))
+
+    # ---- HLA Typing Profile --------------------------------------------------
+    LOCI = ["A", "B", "C", "DRB1", "DQB1", "DPB1"]
+    prof = [[Paragraph("Individual", th_s)] + [Paragraph(f"HLA-{l}", th_s) for l in LOCI]]
+
+    def alleles(person, locus):
+        pair = (person.get("hla") or {}).get(locus) or [None, None]
+        a1 = _ca_full_allele(person, locus, 0) if pair and pair[0] else MISSING
+        a2 = _ca_full_allele(person, locus, 1) if len(pair) > 1 and pair[1] else MISSING
+        txt = f"{_clean_display(a1)}<br/>{_clean_display(a2)}"
+        if locus == "C":
+            txt = (f"<font name='{F['sans_semi']}' color='#1C62B0'>{txt}</font>")
+        return Paragraph(txt, allele_s)
+
+    def who(kind, l1, l2):
+        icon = 30 * v
+        t = Table([[_CaIcon(kind, icon), Paragraph(f"{l1}<br/>({l2})", who_s)]],
+                  colWidths=[icon + 14 * hx, 175 * hx - icon - 14 * hx - 16 * hx])
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                               ("TOPPADDING", (0, 0), (-1, -1), 0),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+        return t
+
+    prof.append([who("female", "Female", "Maternal")] + [alleles(female, l) for l in LOCI])
+    prof.append([who("male", "Male", "Paternal")] + [alleles(male, l) for l in LOCI])
+
+    widths_px = [175, 136, 135, 134, 142, 143, 143]
+    cw = [p * hx for p in widths_px]
+    cw[-1] = W - sum(cw[:-1])
+    prof_t = Table(prof, colWidths=cw, rowHeights=[47 * v, 69 * v, 69 * v])
+    prof_t.setStyle(TableStyle([
+        ("BACKGROUND",     (0, 0), (-1, 0), C_CA_FILL),
+        ("ROUNDEDCORNERS", [8 * hx] * 4),
+        ("BOX",            (0, 0), (-1, -1), 0.6, C_CA_BOX),
+        ("INNERGRID",      (0, 0), (-1, -1), 0.6, C_CA_LINE),
+        ("VALIGN",         (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING",     (0, 0), (-1, -1), 0),
+        ("BOTTOMPADDING",  (0, 0), (-1, -1), 0),
+        ("LEFTPADDING",    (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING",   (0, 0), (-1, -1), 3),
+        ("LEFTPADDING",    (0, 1), (0, -1), 16 * hx),
+    ]))
+    elems.append(bar("HLA Typing Profile"))
+    elems.append(Spacer(1, 17 * v))
+    elems.append(prof_t)
+    # "For more allele details click here" -> the auto-built full-resolution
+    # allele-detail workbook (same feature as the RPL reports). Hidden when the
+    # Sheet Link option is off or there is no URL.
+    link_url = (case.get("patient") or {}).get("gsheet_url", "").strip()
+    if case.get("include_gsheet_link", True) and link_url:
+        link_s = ps("_ca_link", F["sans"], 19, C_CA_TEXT, TA_RIGHT, 1.25)
+        elems.append(Spacer(1, 8 * v))
+        elems.append(Paragraph(
+            f'For more allele details <link href="{_xml_escape_attr(link_url)}" color="#1F497D">'
+            f'<u>click here</u></link>', link_s))
+        elems.append(Spacer(1, 22 * v))
+    else:
+        elems.append(Spacer(1, 35 * v))
+
+    # ---- Couple HLA Summary --------------------------------------------------
+    match_str = (rpl_ref.get("match_str") or "").strip() or MISSING
+    match_pct = (rpl_ref.get("match_pct") or "").strip() or MISSING
+    cutoff    = (rpl_ref.get("couple_sharing_cutoff") or "").strip() or COUPLE_SHARING_CUTOFF
+
+    # (illustration, fallback vector icon, caption, value, icon x, text x, column right edge) in ref px
+    stats = [
+        ("alleles", "dna",       ["No. of", "Matched Alleles"], match_str, 10, 142, 303),
+        ("couple",  "couple",    ["HLA Matching", "Between Couple"], match_pct, 321, 453, 645),
+        ("immune",  "pregnancy", ["HLA Sharing for", "Recurrent Miscarriage /", "RIF (Cut-off)"], cutoff, 663, 795, 1000),
+    ]
+
+    def draw_summary(c, w, h):
+        _ca_round_fill(c, 0, 0, w, h, 12 * hx, colors.white, stroke=C_CA_BOX, stroke_w=0.9)
+        c.setStrokeColor(C_CA_BOX)
+        c.setLineWidth(0.9)
+        for dx in (311, 653):
+            c.line(dx * hx, h * 0.18, dx * hx, h * 0.82)
+        isz = 126 * v
+        cap_sz = 19.5 * v
+        for img_key, kind, cap, val, ix, tx, right in stats:
+            img = _CA_STAT_IMAGES.get(img_key)
+            if img and os.path.exists(img):
+                c.drawImage(img, ix * hx, (h - isz) / 2, isz, isz, mask="auto")
+            else:
+                vsz = 90 * v
+                _ca_draw_icon(c, kind, ix * hx + (isz - vsz) / 2, (h - vsz) / 2, vsz)
+            val = _clean_display(val) or MISSING
+            # Value shrinks to fit the column ("12 of 12" is the widest case).
+            avail = (right - tx) * hx
+            big_sz = 50 * v
+            tw = pdfmetrics.stringWidth(val, F["serif_bold"], big_sz)
+            if tw > avail:
+                big_sz *= avail / tw
+            lead = cap_sz * 1.33
+            block = lead * len(cap) + 50 * v * 1.05
+            top = h / 2 + block / 2
+            _ca_draw_lines(c, cap, tx * hx, top, F["serif"], cap_sz, lead, C_CA_NAVY)
+            c.setFont(F["serif_bold"], big_sz)
+            c.setFillColor(C_CA_ACCENT)
+            c.drawString(tx * hx - 2 * hx, top - lead * len(cap) - 50 * v * 0.88, val)
+
+    elems.append(bar("Couple HLA Summary"))
+    elems.append(Spacer(1, 25 * v))
+    elems.append(_CaCanvasBlock(W, 161 * v, draw_summary))
+    elems.append(Spacer(1, 39 * v))
+
+    # ---- HLA-C typing --------------------------------------------------------
+    # (The "Paternal HLA-C Based Risk" card was removed at the lab's request;
+    # the auto/manual risk is still computed into rpl_reference but not printed.)
+    gen_f = _ca_hla_c_display(hla_c_female)
+    gen_m = _ca_hla_c_display(hla_c_male)
+
+    def draw_cards(c, w, h):
+        _ca_round_fill(c, 0, 0, w, h, 12 * hx, C_CA_FILL, C_CA_FILL_2,
+                       stroke=colors.HexColor("#CFE0F2"), stroke_w=0.5)
+        # One full-width card: label | Maternal | Paternal, thirds of the width.
+        c.setStrokeColor(C_CA_DIVIDER)
+        c.setLineWidth(0.8)
+        for dx in (336, 672):
+            c.line(dx * hx, h * 0.22, dx * hx, h * 0.78)
+        lab_sz = 25 * v
+        c.setFillColor(C_CA_NAVY)
+        c.setFont(F["serif_bold"], lab_sz)
+        c.drawString(31 * hx, h / 2 - lab_sz * 0.36, "HLA-C Typing")
+        cap_sz = 17.5 * v
+        gen_sz = 34 * v
+        for cx, who_lbl, gen in ((504, "Maternal", gen_f), (840, "Paternal", gen_m)):
+            top = h / 2 + (cap_sz * 1.3 * 2 + gen_sz) / 2
+            c.setFillColor(C_CA_NAVY)
+            c.setFont(F["serif_bold"], cap_sz)
+            c.drawCentredString(cx * hx, top - cap_sz * 0.85, who_lbl)
+            c.setFont(F["serif"], cap_sz)
+            c.drawCentredString(cx * hx, top - cap_sz * 0.85 - cap_sz * 1.3, "HLA-C Genotype")
+            c.setFont(F["serif_bold"], gen_sz)
+            c.setFillColor(C_CA_ACCENT)
+            c.drawCentredString(cx * hx, top - cap_sz * 2.6 - gen_sz * 0.86, gen)
+
+    elems.append(_CaCanvasBlock(W, 111 * v, draw_cards))
+
+    # ---- Remarks (only when entered) ----------------------------------------
+    remark_texts = []
+    for person in (female, male):
+        raw = _clean_display(person.get("remarks", "") or "")
+        if raw and raw != MISSING:
+            remark_texts.append(_normalize_hla_alleles(raw))
+    if remark_texts:
+        elems.append(Spacer(1, 18 * v))
+        elems.append(Paragraph(f"<font name='{F['sans_semi']}'>Remarks:</font> " +
+                               "<br/>".join(remark_texts), rem_s))
+    return elems
+
+
+def _build_couple_analysis(case: dict, S: dict) -> list:
+    """
+    couple_analysis — single-page "HLA Typing – Couple Analysis" report laid
+    out like the reference design: title → Patient Details (incl. per-partner dates) →
+    HLA Typing Profile → Couple HLA Summary → HLA-C
+    typing card. No methodology, background, disclaimers, link or signatures.
+
+    The largest scale (<= reference proportions) whose content still fits the
+    letterhead frame is used, so it always stays on one page.
+    """
+    frame_h = case.get("_ca_frame_h") or (PAGE_H - 90 * mm)
+
+    def total_h(elems):
+        return sum(e.wrap(CONTENT_W - 12, PAGE_H)[1] for e in elems)
+
+    k = 1.0
+    elems = _ca_story(case, k)
+    while total_h(elems) > frame_h and k > 0.5:
+        k -= 0.01
+        elems = _ca_story(case, k)
+    return elems
 
 
 def _rpl_single_patient_table(patient: dict, S: dict, comment_text: str = "") -> Table:
@@ -6005,6 +6625,7 @@ def generate_pdf(case: dict, output_path: str) -> str:
         "loci11_photo":     "HLA Typing High Resolution",
         "loci11_photo_v2":  "HLA Typing High Resolution",
         "rpl_couple":       "HLA Typing \u2013 NGS High Resolution Typing",
+        "couple_analysis":  "",   # title drawn by _build_couple_analysis
         "single_rpl":       "HLA Typing \u2013 NGS High Resolution Typing",
         "cdc_crossmatch":   "Complement Dependent Cytotoxicity (CDC) Cross match",
         "dsa_crossmatch":   "Donor Specific Antibody Crossmatch",
@@ -6015,6 +6636,7 @@ def generate_pdf(case: dict, output_path: str) -> str:
         "luminex_typing":   "",
         "single_luminex":   "",
         "kir_genotyping":   "KIR Genotyping",
+        "kir_genotyping_v2": "",  # title drawn by hla_kir_template.build_kir_v2
         "pra_class1":       "Panel Reactive Antibodies (PRA) Class I Quantitative",
         "pra_class2":       "Panel Reactive Antibodies (PRA) Class II Quantitative",
         "single_locus":     "",
@@ -6038,7 +6660,8 @@ def generate_pdf(case: dict, output_path: str) -> str:
     fw, fh   = pil_f.size
     footer_h = (fh / fw) * CONTENT_W
 
-    _top_gap      = (1.5 * mm if report_type in ("luminex_typing", "single_luminex", "single_locus", "hla_c")
+    _top_gap      = (1.5 * mm if report_type in ("luminex_typing", "single_luminex", "single_locus", "hla_c",
+                                                 "couple_analysis", "kir_genotyping_v2")
                      else 4 * mm)
     top_margin    = MARGIN_T + banner_h + _top_gap
 
@@ -6058,6 +6681,8 @@ def generate_pdf(case: dict, output_path: str) -> str:
         _pageno_top   = MARGIN_B + footer_h + QR_ZONE - 3 * mm + 9
         bottom_margin = _pageno_top + 1 - _FRAME_PAD
 
+    if report_type in ("couple_analysis", "kir_genotyping_v2"):
+        case["_ca_frame_h"] = (PAGE_H - top_margin - bottom_margin) - 2 * _FRAME_PAD - 2
     if _is_sab:
         case["_sab_chart_max_h"] = (PAGE_H - top_margin - bottom_margin) - 2 * _FRAME_PAD + 2
 
@@ -6081,6 +6706,8 @@ def generate_pdf(case: dict, output_path: str) -> str:
         body = _build_loci11_photo_v2(case, S)
     elif report_type == "rpl_couple":
         body = _build_rpl_couple(case, S)
+    elif report_type == "couple_analysis":
+        body = _build_couple_analysis(case, S)
     elif report_type == "single_rpl":
         body = _build_single_rpl(case, S)
     elif report_type == "cdc_crossmatch":
@@ -6099,6 +6726,9 @@ def generate_pdf(case: dict, output_path: str) -> str:
         body = _build_single_luminex(case, S)
     elif report_type == "kir_genotyping":
         body = _build_kir_report(case, S)
+    elif report_type == "kir_genotyping_v2":
+        from hla_kir_template import build_kir_v2
+        body = build_kir_v2(case, S)
     elif report_type in ("pra_class1", "pra_class2"):
         body = _build_pra_report(case, S)
     elif report_type == "single_locus":
@@ -6160,11 +6790,11 @@ def make_filename(case: dict) -> str:
              "ngs_photo": "HLA_NGS_PHOTO", "loci11": "HLA_NGS",
              "loci11_photo": "HLA_NGS_PHOTO", "loci11_photo_v2": "HLA_NGS_PHOTO",
              "single_hla_photo": "HLA_NGS_PHOTO",
-             "rpl_couple": "RPL", "single_rpl": "RPL_SINGLE", "cdc_crossmatch": "CDC",
+             "rpl_couple": "RPL", "couple_analysis": "COUPLE_ANALYSIS", "single_rpl": "RPL_SINGLE", "cdc_crossmatch": "CDC",
              "dsa_crossmatch": "DSA", "dsa_fertility": "DSA_FERTILITY", "sab_class1": "SAB_C1", "sab_class2": "SAB_C2",
              "flow_crossmatch": "FLOW", "luminex_typing": "HLA_LUMINEX",
              "single_luminex": "HLA_LUMINEX_SINGLE",
-             "kir_genotyping": "KIR", "pra_class1": "PRA_C1",
+             "kir_genotyping": "KIR", "kir_genotyping_v2": "KIR", "pra_class1": "PRA_C1",
              "pra_class2": "PRA_C2", "single_locus": "SINGLE_LOCUS",
              "hla_c": "HLA_C", "mixed_pra": "PRA_MIXED"}.get(report_type, "HLA")
     logo  = "WITH_LOGO" if case.get("with_logo", True) else "WITHOUT_LOGO"

@@ -487,6 +487,9 @@
             <button class="btn-sm btn-outline" id="bulkSelectAllBtn">Select All</button>
             <button class="btn-sm btn-outline" id="bulkDeselectAllBtn">Deselect All</button>
           </div>
+          <div class="select-row">
+            <button class="btn-sm btn-outline" id="bulkPairCoupleBtn" title="Tick the wife and the husband, then click to merge them into one Couple Analysis case"><i class="fas fa-user-friends"></i> Pair as Couple</button>
+          </div>
           <div class="case-list" id="bulkCaseList">
             <div class="preview-placeholder" style="padding:20px;">No cases loaded yet.</div>
           </div>
@@ -630,7 +633,7 @@
     </div>
   </div>
 
-  <script src="/hla.js?v=54"></script>
+  <script src="/hla.js?v=57"></script>
   <script>
     (function () {
       const fromEl = document.getElementById('pfFromDate');
@@ -721,7 +724,7 @@
           df = manualDonorFields[manualDonorFields.length - 1];
           const lastIsFilled = df.name && df.name.value && df.name.value.trim() !== '';
           if (lastIsFilled && typeof MULTI_DONOR_RTYPES !== 'undefined' && MULTI_DONOR_RTYPES.includes(rtype)) {
-            const sectionTitle = rtype === 'rpl_couple' ? 'Spouse / Donor' : 'Donor';
+            const sectionTitle = (rtype === 'rpl_couple' || rtype === 'couple_analysis') ? 'Spouse / Donor' : 'Donor';
             addManualDonorCard(rtype, sectionTitle);
             df = manualDonorFields[manualDonorFields.length - 1];
           }

@@ -503,6 +503,17 @@ _XLSX_SAMPLE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# "RIPANI_DEBBARMA_GRF0000003724" -> ("RIPANI_DEBBARMA", "GRF0000003724");
+# a repeat-sample marker before the ID ("PUSHPA_RPT_AVD0000003760") is dropped.
+_XLSX_NAME_ID_RE = re.compile(r"^(.*?)(?:_RPT)?_([A-Z]{3}\d{10})$", re.IGNORECASE)
+
+
+def _split_name_and_id(short: str):
+    m = _XLSX_NAME_ID_RE.match(short)
+    if not m or not m.group(1):
+        return short, short
+    return m.group(1), m.group(2).upper()
+
 
 def _clean_xlsx_allele(val, max_fields: int = 3) -> Optional[str]:
     s = _clean_str(val)
@@ -558,6 +569,7 @@ def _parse_allele_table_xlsx(filepath: str) -> dict:
         _norm_header_cell(row1[ci + off]) == "allele"
         for _, ci in header_loci for off in range(3) if ci + off < len(row1)
     )
+    data_start = 2 if has_subheader else 1
 
     locus_col = {}
     if has_subheader:
@@ -640,6 +652,7 @@ def _parse_allele_table_xlsx(filepath: str) -> dict:
         m = _XLSX_SAMPLE_RE.match(sample)
         if m:
             ids.add(m.group(1))
+            ids.add(_split_name_and_id(m.group(1))[1])
         entry["sample_ids"] = sorted(ids)
     return results
 
@@ -1884,16 +1897,18 @@ def _parse_allele_table_cases(filepath: str, nabl: bool = True) -> list:
         hla = entry["hla"]
         if not any(a for alleles in hla.values() for a in alleles):
             continue
-        short = next((s for s in entry["sample_ids"] if s != sample), sample)
+        m = _XLSX_SAMPLE_RE.match(sample)
+        short = m.group(1) if m else sample
         if _CONTROL_SAMPLE_RE.search(short):
             continue
+        name, pin = _split_name_and_id(short)
         ct1 = c_supertype(hla["C"][0]) if hla.get("C") and hla["C"][0] else None
         ct2 = c_supertype(hla["C"][1]) if hla.get("C") and hla["C"][1] else None
         patient = {
-            "name": short.replace("_", " ").title(),
+            "name": name.replace("_", " ").title(),
             "gender_age": "", "diagnosis": "", "referred_by": "", "hospital_clinic": "",
             "specimen": "", "relationship": "", "remarks": "", "hospital_mr_no": "",
-            "pin": short, "sample_number": "", "collection_date": "", "receipt_date": "",
+            "pin": pin, "sample_number": "", "collection_date": "", "receipt_date": "",
             "report_date": "", "match": "",
             "hla": hla,
             "hla_full": entry.get("hla_full", {}),

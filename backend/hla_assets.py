@@ -9177,7 +9177,7 @@ def get_default_signatories(report_type: str, nabl: bool) -> list:
         return SIGNATORIES_HLA_C
 
 
-    elif report_type in ("rpl_couple", "single_rpl", "single_locus"):
+    elif report_type in ("rpl_couple", "couple_analysis", "single_rpl", "single_locus"):
 
 
         return SIGNATORIES_RPL

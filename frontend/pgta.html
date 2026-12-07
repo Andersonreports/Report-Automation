@@ -4253,6 +4253,15 @@
         if (data.results?.docx) files.push(data.results.docx);
 
         box.className = "result-box success"; box.style.display = "block";
+
+        // Server wrote the files straight into the typed/pasted folder — done.
+        if (data.saved_dir) {
+          box.innerHTML = ` <strong>Report generated!</strong><br><small>Saved to: ${esc(data.saved_dir)}</small>`;
+          showToast("Report saved to output folder", "success");
+          return;
+        }
+        if (data.save_error) showToast(data.save_error + " — downloading instead.", "error");
+
         box.innerHTML = ` <strong>Report generated!</strong><br><small>Downloading…</small>`;
 
         const dirHandle = _dirHandles["manualOutputDir"];
@@ -6448,10 +6457,10 @@
           });
           if (!res.ok) throw await uploadError(res);
           const data = await res.json(); if (data.error) throw new Error(data.error);
-
+          if (data.save_error) throw new Error(data.save_error);
 
           const folderHandle = _dirHandles["bulkOutputDir"];
-          if (folderHandle) {
+          if (folderHandle && !data.saved_dir) {
             const saveLocal = async (localUrl, filename) => {
               try {
                 const resp = await fetch(`${BASE}${localUrl}`); const blob = await resp.blob();
