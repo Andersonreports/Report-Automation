@@ -676,7 +676,8 @@ class TERAReportGenerator:
     def _patient_rows(self):
         d     = self.d
         name  = self._fix_relation_case(
-            self._title_keep_bracketed(self._s(d.get("Patient Name", ""))))
+            self._title_keep_bracketed(self._s(d.get("Patient Name", "")),
+                                       self._name_case))
         pin   = self._s(d.get("Sample ID", "")) or "Not Provided"
         sid   = self._s(d.get("Lab No.", ""))
         age_r = self._s(d.get("Age", ""))
@@ -730,6 +731,28 @@ class TERAReportGenerator:
     @staticmethod
     def _fix_relation_case(name: str) -> str:
         return re.sub(r'\b([WSD])/O\b', lambda m: m.group(1).lower() + '/o', name)
+
+    @staticmethod
+    def _name_case(text: str) -> str:
+        """Title-case a patient name, but keep initials typed in upper-case.
+
+        Plain ``str.title`` turned "Mrs. SK Gousia" into "Mrs. Sk Gousia".
+        When the entry is mixed-case, an all-caps word (e.g. "SK", "S.K.") is
+        deliberate and kept as typed; a fully upper-case entry
+        ("MRS. SK GOUSIA") is still title-cased as before.
+        """
+        if not text:
+            return text
+        mixed = text != text.upper()
+
+        def _word(tok: str) -> str:
+            letters = tok.replace(".", "")
+            if (mixed and len(letters) > 1 and letters.isalpha()
+                    and letters == letters.upper()):
+                return tok
+            return tok.title()
+
+        return re.sub(r'\S+', lambda m: _word(m.group(0)), text)
 
     @staticmethod
     def _hospital_case(text: str) -> str:
