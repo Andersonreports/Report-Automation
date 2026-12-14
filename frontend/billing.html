@@ -57,6 +57,22 @@
             transition: all 0.2s;
         }
 
+        .cur-ctl {
+            background: rgba(255, 255, 255, 0.15);
+            color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.4);
+            padding: 6px 10px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            width: auto;
+            flex: 0 0 auto;
+        }
+        select.cur-ctl { width: 130px; }
+        .cur-ctl option { color: #222; }
+        .cur-rate { color: #fff; font-size: 0.8rem; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: 0 0 auto; }
+        .app-bar .btn-settings { white-space: nowrap; flex: 0 0 auto; }
+
         .btn-settings:hover {
             background: rgba(255, 255, 255, 0.2);
         }
@@ -984,6 +1000,13 @@
             </div>
         </div>
         <div style="display:flex;align-items:center;gap:10px;">
+            <select id="currency" class="cur-ctl" onchange="onCurrencyChange()" title="Currency shown on the quotation">
+                <option value="INR">&#8377; Rupees</option>
+                <option value="USD">$ Dollars</option>
+            </select>
+            <span id="rateWrap" class="cur-rate" style="display:none">1 USD =
+                <input type="number" id="usdRate" class="cur-ctl" value="88" min="0.01" step="0.01" oninput="refresh()" onwheel="this.blur()" style="width:70px" />
+                INR</span>
             <button class="btn-settings" onclick="$('pdfLoadInput').click()" style="background:rgba(255,255,255,0.15);border-color:rgba(255,255,255,0.4);">&#128196; Load PDF</button>
             <input type="file" id="pdfLoadInput" accept=".pdf" style="display:none" onchange="loadFromPdf(this)">
             <button class="btn-settings" onclick="newBill()" style="background:rgba(255,80,80,0.18);border-color:rgba(255,120,120,0.5);">&#10227; New Bill</button>
@@ -1193,10 +1216,14 @@ KEGG pathway analysis</textarea>
                     </div>
                 </div>
                 
+                <label style="display:flex;align-items:center;gap:6px;margin:0 0 8px;font-size:.83rem;font-weight:600;color:#222">
+                    <input type="checkbox" id="gstEnabled" checked onchange="refresh()" style="width:auto;padding:0" />
+                    Include GST (9% CGST + 9% IGST) <span style="font-weight:400;color:#999;font-size:.7rem">(untick for USD / export quotes)</span>
+                </label>
                 <div class="sum-box">
                     <div class="sum-row"><span>Sub Total</span><span id="s-sub">₹ 0</span></div>
-                    <div class="sum-row"><span>9% CGST</span><span id="s-cgst">₹ 0</span></div>
-                    <div class="sum-row"><span>9% IGST</span><span id="s-igst">₹ 0</span></div>
+                    <div class="sum-row gst-row"><span>9% CGST</span><span id="s-cgst">₹ 0</span></div>
+                    <div class="sum-row gst-row"><span>9% IGST</span><span id="s-igst">₹ 0</span></div>
                     <div class="sum-row sum-total"><span>Total Cost</span><span id="s-total">₹ 0</span></div>
                 </div>
             </div>
@@ -1347,11 +1374,11 @@ KEGG pathway analysis</textarea>
                                     <td colspan="5" class="ar tfoot-label">Sub Total</td>
                                     <td class="ar2" id="p-sub">0</td>
                                 </tr>
-                                <tr>
+                                <tr class="gst-row">
                                     <td colspan="5" class="ar tfoot-label">9% CGST</td>
                                     <td class="ar2" id="p-cgst">0</td>
                                 </tr>
-                                <tr>
+                                <tr class="gst-row">
                                     <td colspan="5" class="ar tfoot-label">9% IGST</td>
                                     <td class="ar2" id="p-igst">0</td>
                                 </tr>
@@ -1563,6 +1590,9 @@ KEGG pathway analysis</textarea>
                     scopeDelivery:   $('scopeDelivery').value,
                 },
                 poNoteEnabled: $('poNoteEnabled').checked,
+                gstEnabled: $('gstEnabled').checked,
+                currency: $('currency').value,
+                usdRate: $('usdRate').value,
                 scopeEnabled: $('scopeEnabled').checked,
                 settings: {
                     name: $('cfgName').value,
@@ -1643,6 +1673,9 @@ KEGG pathway analysis</textarea>
                     }
                 } catch (e) { }
                 $('poNoteEnabled').checked = data.poNoteEnabled !== false;
+                $('gstEnabled').checked = data.gstEnabled !== false;
+                $('currency').value = data.currency === 'USD' ? 'USD' : 'INR';
+                if (data.usdRate) $('usdRate').value = data.usdRate;
                 $('scopeEnabled').checked = data.scopeEnabled !== false;
                 if (data.settings) {
                     if (!data.settings.addr1 || /Rajaratnam/i.test(data.settings.addr1)) {
@@ -1775,6 +1808,23 @@ KEGG pathway analysis</textarea>
             return Number.isFinite(n) && n > 0
                 ? n.toLocaleString('en-IN', { maximumFractionDigits: 0 })
                 : '0';
+        }
+        function isUSD() { return ($('currency')?.value || 'INR') === 'USD'; }
+        function usdRate() { const r = parseFloat($('usdRate')?.value); return r > 0 ? r : 0; }
+        function curSym() { return isUSD() ? '$' : '₹'; }
+        // amounts are entered in INR; shown in USD when Dollars is selected
+        function money(n) {
+            if (!isUSD()) return inr(n);
+            const r = usdRate();
+            const v = r ? n / r : 0;
+            return Number.isFinite(v) && v > 0
+                ? v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                : '0';
+        }
+        function onCurrencyChange() {
+            // GST does not apply to USD (export) quotes; restore it for INR
+            if ($('gstEnabled')) $('gstEnabled').checked = !isUSD();
+            refresh();
         }
         function fmtDate(val) {
             if (!val) return '—';
@@ -1997,7 +2047,7 @@ KEGG pathway analysis</textarea>
                 const price = parseFloat($(`pr_${id}`)?.value) || 0;
                 const rowTotal = nSamples * price;
                 const rtEl = $(`rt_${id}`);
-                if (rtEl) rtEl.textContent = `Row Total: ₹ ${inr(rowTotal)}`;
+                if (rtEl) rtEl.textContent = `Row Total: ₹ ${inr(rowTotal)}` + (isUSD() ? `  (≈ $ ${money(rowTotal)})` : '');
                 rows.push({ id, desc, sType, nSamples, dataSize, tat, mrp, b2b, deliverables, price, rowTotal });
             });
             return rows;
@@ -2016,14 +2066,18 @@ KEGG pathway analysis</textarea>
             });
             const rows = getRows();
             const sub = rows.reduce((s, r) => s + r.rowTotal, 0);
-            const cgst = sub * 0.09;
-            const igst = sub * 0.09;
+            const gstOn = $('gstEnabled') ? $('gstEnabled').checked : true;
+            document.querySelectorAll('.gst-row').forEach(el => { el.style.display = gstOn ? '' : 'none'; });
+            const cgst = gstOn ? sub * 0.09 : 0;
+            const igst = gstOn ? sub * 0.09 : 0;
             const total = sub + cgst + igst;
             
-            $('s-sub').textContent = `₹ ${inr(sub)}`;
-            $('s-cgst').textContent = `₹ ${inr(cgst)}`;
-            $('s-igst').textContent = `₹ ${inr(igst)}`;
-            $('s-total').textContent = `₹ ${inr(total)}`;
+            $('rateWrap').style.display = isUSD() ? '' : 'none';
+            const sym = curSym();
+            $('s-sub').textContent = `${sym} ${money(sub)}`;
+            $('s-cgst').textContent = `${sym} ${money(cgst)}`;
+            $('s-igst').textContent = `${sym} ${money(igst)}`;
+            $('s-total').textContent = `${sym} ${money(total)}`;
 
             
             $('p-from-name').textContent = $('cfgName').value;
@@ -2099,6 +2153,7 @@ KEGG pathway analysis</textarea>
             const hasB2B = rows.some(r => r.b2b);
             const extraCols = (hasDeliverables ? 1 : 0) + (hasDataSize ? 1 : 0) + (hasTAT ? 1 : 0) + (hasMRP ? 1 : 0) + (hasB2B ? 1 : 0);
 
+            const curTag = isUSD() ? ' (USD)' : '';
             $('p-thead').innerHTML = `<tr>
 <th style="width:5%">S.No</th>
 <th>Service Description</th>
@@ -2107,10 +2162,10 @@ ${hasDeliverables ? '<th>Deliverables</th>' : ''}
 <th>No. of sample</th>
 ${hasDataSize ? '<th>Data Size</th>' : ''}
 ${hasTAT ? '<th>TAT</th>' : ''}
-${hasMRP ? '<th>MRP</th>' : ''}
-${hasB2B ? '<th>B2B</th>' : ''}
-<th>Price</th>
-<th>Total Price</th>
+${hasMRP ? `<th>MRP${curTag}</th>` : ''}
+${hasB2B ? `<th>B2B${curTag}</th>` : ''}
+<th>Price${curTag}</th>
+<th>Total Price${curTag}</th>
 </tr>`;
             
             document.querySelectorAll('#quotation-doc .tfoot-label').forEach(td => { td.colSpan = 5 + extraCols; });
@@ -2134,18 +2189,18 @@ ${hasDeliverables ? `<td style="text-align:justify;line-height:1.5">${r.delivera
 <td>${r.nSamples || '—'}</td>
 ${hasDataSize ? `<td>${r.dataSize || '—'}</td>` : ''}
 ${hasTAT ? `<td>${r.tat || '—'}</td>` : ''}
-${hasMRP ? `<td>${r.mrp ? inr(r.mrp) : '—'}</td>` : ''}
-${hasB2B ? `<td>${r.b2b ? inr(r.b2b) : '—'}</td>` : ''}
-<td>${r.price ? inr(r.price) : '—'}</td>
-<td>${r.rowTotal ? inr(r.rowTotal) : '—'}</td>
+${hasMRP ? `<td>${r.mrp ? money(r.mrp) : '—'}</td>` : ''}
+${hasB2B ? `<td>${r.b2b ? money(r.b2b) : '—'}</td>` : ''}
+<td>${r.price ? money(r.price) : '—'}</td>
+<td>${r.rowTotal ? money(r.rowTotal) : '—'}</td>
 </tr>
 `).join('') + poNoteRow;
             }
             
-            $('p-sub').textContent = inr(sub);
-            $('p-cgst').textContent = inr(cgst);
-            $('p-igst').textContent = inr(igst);
-            $('p-total').textContent = inr(total);
+            $('p-sub').textContent = money(sub);
+            $('p-cgst').textContent = money(cgst);
+            $('p-igst').textContent = money(igst);
+            $('p-total').textContent = money(total);
             
             const extraRows = getExtraRows();
             const extraEl = $('p-extra-table');
@@ -2156,13 +2211,13 @@ ${hasB2B ? `<td>${r.b2b ? inr(r.b2b) : '—'}</td>` : ''}
 <th style="width:5%">S.No</th>
 <th>Sample</th>
 <th>Tokens</th>
-<th>Price (₹)</th>
+<th>Price (${isUSD() ? 'USD' : '₹'})</th>
 </tr></thead>
 <tbody>${extraRows.map((r, i) => `<tr>
 <td>${i + 1}</td>
 <td class="al">${r.sample || '—'}</td>
 <td>${r.tokens || '—'}</td>
-<td>${r.price ? inr(r.price) : '—'}</td>
+<td>${r.price ? money(r.price) : '—'}</td>
 </tr>`).join('')}</tbody>
 </table>`;
                 } else {
@@ -2185,6 +2240,8 @@ ${hasB2B ? `<td>${r.b2b ? inr(r.b2b) : '—'}</td>` : ''}
             $('toLabel').value = 'Quotation To';
             $('poDays').value = 30;
             $('poNoteEnabled').checked = true;
+            $('gstEnabled').checked = true;
+            $('currency').value = 'INR';
             $('scopeEnabled').checked = true;
             if ($('quoteValidity')) $('quoteValidity').value = '3 months';
             if ($('quoteValiditySelect')) { $('quoteValiditySelect').value = '3 months'; $('quoteValidity').style.display = 'none'; }
@@ -2269,7 +2326,7 @@ ${hasB2B ? `<td>${r.b2b ? inr(r.b2b) : '—'}</td>` : ''}
                 'Please find the quotation details from Anderson Diagnostic Services Pvt. Ltd.\n\n' +
                 'Date   : ' + date + '\n' +
                 (quoteNo ? 'Quote No: ' + quoteNo + '\n' : '') +
-                'Total  : ₹ ' + total + '\n\n' +
+                'Total  : ' + curSym() + ' ' + total + '\n\n' +
                 'Kindly review and revert at your earliest convenience.\n\n' +
                 'Thanks & Regards,\n' +
                 'Anderson Diagnostic Services Pvt. Ltd.\n' +
