@@ -425,12 +425,14 @@ def register_karyotype_routes(app):
         data = body.get("data", {}) or {}
         images = _resolve_images(body.get("images", []))
         with_logo = bool(body.get("with_logo", True))
+        with_nabl = bool(body.get("with_nabl", True))
         if not _clean(data.get("NAME", "")):
             return JSONResponse({"error": "Patient Name is required"}, status_code=400)
         try:
             _name_seg = re.sub(r'[^a-zA-Z0-9]+', '_', _clean(data.get("NAME", "")) or "preview").strip("_") or "preview"
             file_id = f"karyo_{_name_seg}_{uuid.uuid4().hex[:8]}.pdf"
-            gen = KaryotypeReportGenerator(data, images, KARYO_TEMP_DIR, include_logo=with_logo)
+            gen = KaryotypeReportGenerator(data, images, KARYO_TEMP_DIR,
+                                           include_logo=with_logo, include_nabl=with_nabl)
             gen.filepath = os.path.join(KARYO_TEMP_DIR, file_id)
             gen.filename = file_id
             gen.generate()
@@ -454,10 +456,12 @@ def register_karyotype_routes(app):
         data = body.get("data", {}) or {}
         images = _resolve_images(body.get("images", []))
         with_logo = bool(body.get("with_logo", True))
+        with_nabl = bool(body.get("with_nabl", True))
         if not _clean(data.get("NAME", "")):
             return JSONResponse({"error": "Patient Name is required"}, status_code=400)
         try:
-            gen = KaryotypeReportGenerator(data, images, KARYO_REPORT_DIR, include_logo=with_logo)
+            gen = KaryotypeReportGenerator(data, images, KARYO_REPORT_DIR,
+                                           include_logo=with_logo, include_nabl=with_nabl)
             path = gen.generate()
             fn = os.path.basename(path)
             return {"file": fn, "url": f"/reports-karyotype/{fn}"}
@@ -471,13 +475,15 @@ def register_karyotype_routes(app):
         body = await request.json()
         patients = body.get("patients", []) or []
         with_logo = bool(body.get("with_logo", True))
+        with_nabl = bool(body.get("with_nabl", True))
         results, errors = [], []
         for i, p in enumerate(patients, 1):
             data = p.get("data", {}) or {}
             name = _clean(data.get("NAME", "")) or f"Row {i}"
             imgs = _resolve_images(p.get("images", []))
             try:
-                gen = KaryotypeReportGenerator(data, imgs, KARYO_REPORT_DIR, include_logo=with_logo)
+                gen = KaryotypeReportGenerator(data, imgs, KARYO_REPORT_DIR,
+                                               include_logo=with_logo, include_nabl=with_nabl)
                 path = gen.generate()
                 fn = os.path.basename(path)
                 results.append({"name": name, "file": fn, "url": f"/reports-karyotype/{fn}"})

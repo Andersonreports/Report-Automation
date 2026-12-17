@@ -132,6 +132,65 @@ def _clean(v) -> str:
     s = str(v).strip()
     return "" if s in ("nan", "NaT", "None", "NaN", "") else s
 
+_GENDER_MAP = {"m": "Male", "male": "Male",
+               "f": "Female", "female": "Female"}
+
+_NAME_PREFIXES = {"dr": "Dr", "mr": "Mr", "mrs": "Mrs", "ms": "Ms",
+                  "miss": "Miss", "master": "Master", "prof": "Prof", "smt": "Smt"}
+_LOWERCASE_CONNECTORS = {"of", "and", "the"}
+
+def _normalize_gender(v) -> str:
+    """Map free-form gender input ('m', 'MALE', 'Female', ...) to the
+    canonical 'Male' / 'Female' used by the report's Gender field."""
+    s = _clean(v)
+    if not s:
+        return s
+    key = re.sub(r"[^a-z]", "", s.lower())
+    return _GENDER_MAP.get(key, s)
+
+def _normalize_age(v) -> str:
+    """Strip a free-form age value ('25', '25.0', '25 Years', '25yrs') down to
+    the bare integer the patient table expects (it appends 'Year(s)' itself)."""
+    s = _clean(v)
+    if not s:
+        return s
+    m = re.match(r"^(\d+)(?:\.\d+)?\s*(?:years?|yrs?|y)?\.?$", s, re.IGNORECASE)
+    return m.group(1) if m else s
+
+def _title_case(text) -> str:
+    """Render-layer smart title case for demography fields (patient name,
+    referring clinician, hospital/clinic) fetched from upstream systems that
+    may return ALL CAPS or all-lowercase text. Preserves vowel-less acronyms
+    (e.g. KMCH), canonicalises common name prefixes (Dr./Mr./Mrs.), and keeps
+    single-letter initials and hyphenated/apostrophe names intact."""
+    s = _clean(text)
+    if not s:
+        return s
+    s = re.sub(r"\s+", " ", s).strip()
+
+    def _cap_piece(p):
+        return (p[:1].upper() + p[1:].lower()) if p else p
+
+    def _cap_word(w):
+        if not w:
+            return w
+        bare = re.sub(r"[^A-Za-z]", "", w)
+        if len(bare) > 1 and w.isalpha() and w == w.upper() and not re.search(r"[AEIOU]", bare.upper()):
+            return w
+        lower = w.lower()
+        stripped = lower.rstrip(".")
+        if stripped in _NAME_PREFIXES:
+            return _NAME_PREFIXES[stripped] + ("." if lower.endswith(".") else "")
+        if lower in _LOWERCASE_CONNECTORS:
+            return lower
+        pieces = re.split(r"([-'])", w)
+        return "".join(p if p in ("-", "'") else _cap_piece(p) for p in pieces)
+
+    words = [_cap_word(w) for w in s.split(" ")]
+    if words and words[0]:
+        words[0] = words[0][:1].upper() + words[0][1:]
+    return " ".join(words)
+
 def _fmt_date(v) -> str:
     if not v: return ""
     s = _clean(v)
@@ -233,11 +292,30 @@ def _draw_justified(c, text: str, x: float, y: float, max_w: float,
 class KaryotypeReportGenerator:
 
     def __init__(self, data_row: dict, image_paths: list, output_dir: str,
-                 include_logo: bool = True):
+                 include_logo: bool = True, include_nabl: bool = True):
         self.d      = {k.strip().upper(): _clean(v) for k, v in data_row.items()}
         self.out    = output_dir
         self.images = self._prepare_images(image_paths)
         self.include_logo = include_logo
+        self.include_nabl = include_nabl
+
+        # Demography normalization: data entered manually is usually already
+        # clean, but rows fetched from the IT/LIS integration API or pulled in
+        # via bulk Excel import can arrive ALL CAPS, all-lowercase, or with
+        # gender/age in inconsistent shorthand. Normalize here so every entry
+        # path renders identically regardless of where the data came from.
+        if "NAME" in self.d:
+            self.d["NAME"] = _title_case(self.d["NAME"])
+        if "GENDER" in self.d:
+            self.d["GENDER"] = _normalize_gender(self.d["GENDER"])
+        if "AGE" in self.d:
+            self.d["AGE"] = _normalize_age(self.d["AGE"])
+        if "REFERRING CLINICIAN" in self.d:
+            self.d["REFERRING CLINICIAN"] = _title_case(self.d["REFERRING CLINICIAN"])
+        if "HOSPITAL/CLINIC" in self.d:
+            self.d["HOSPITAL/CLINIC"] = _title_case(self.d["HOSPITAL/CLINIC"])
+        if "SAMPLE NUMBER" in self.d:
+            self.d["SAMPLE NUMBER"] = re.sub(r'\.0+$', '', self.d["SAMPLE NUMBER"])
 
         name   = " ".join((self._get("NAME") or "Unknown").split())
         sample = " ".join((self._get("SAMPLE NUMBER") or "NoSN").split())
@@ -323,8 +401,9 @@ class KaryotypeReportGenerator:
         c.setFillColor(DARK_BLUE)
         c.drawCentredString(W / 2, title_y, "Peripheral Blood Karyotyping")
 
-        c.drawImage(_img_white_to_alpha(_assets.STAMP),
-                    STAMP_X, STAMP_Y, STAMP_W, STAMP_H, mask="auto")
+        if self.include_nabl:
+            c.drawImage(_img_white_to_alpha(_assets.STAMP),
+                        STAMP_X, STAMP_Y, STAMP_W, STAMP_H, mask="auto")
 
         self._draw_patient_table(c)
 

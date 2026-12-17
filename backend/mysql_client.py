@@ -1,10 +1,32 @@
+import hashlib
+import hmac
 import os
+import secrets
+
 import mysql.connector
 from mysql.connector import pooling
 
 _pool = None
 
 USER_REPORT_KEYS = ["tera", "pgta", "karyotype", "nipt", "hla", "billing"]
+CMC_REPORT_KEYS = ["cytogenetics"]
+
+_PBKDF2_ITERATIONS = 200_000
+
+
+def _hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), _PBKDF2_ITERATIONS).hex()
+    return f"{salt}${digest}"
+
+
+def _verify_password(password: str, stored: str) -> bool:
+    try:
+        salt, digest = stored.split("$", 1)
+    except ValueError:
+        return False
+    check = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), _PBKDF2_ITERATIONS).hex()
+    return hmac.compare_digest(check, digest)
 
 
 def _is_configured():
@@ -120,6 +142,14 @@ def _init_schema():
             except Exception:
                 pass
 
+        cur.execute("""
+            SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'password_hash'
+        """)
+        if cur.fetchone()[0] == 0:
+            cur.execute("ALTER TABLE users ADD COLUMN password_hash VARCHAR(255)")
+            conn.commit()
+
         cur.execute("SELECT COUNT(*) FROM users")
         if cur.fetchone()[0] == 0:
             print(
@@ -136,7 +166,9 @@ mysql_enabled = _is_configured()
 
 
 def _row_to_user(row: dict) -> dict:
-    return {k.lower(): v for k, v in row.items()}
+    out = {k.lower(): v for k, v in row.items()}
+    out["has_local_password"] = bool(out.pop("password_hash", None))
+    return out
 
 
 def list_users():
@@ -163,6 +195,22 @@ def get_user_by_mobile_number(mobile_number: str):
         conn.close()
 
 
+def verify_local_password(mobile_number: str, password: str) -> bool:
+    """True if this mobile number has a local password set and it matches - the
+    account then skips the external genetics sign-in and OTP service entirely."""
+    conn = _get_pool().get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        cur.execute("SELECT password_hash FROM users WHERE mobile_number = %s", (mobile_number,))
+        row = cur.fetchone()
+        cur.close()
+        if not row or not row.get("password_hash"):
+            return False
+        return _verify_password(password, row["password_hash"])
+    finally:
+        conn.close()
+
+
 def create_user(mobile_number: str, role: str, report: str | None, password: str | None = None, name: str | None = None):
     conn = _get_pool().get_connection()
     try:
@@ -171,9 +219,10 @@ def create_user(mobile_number: str, role: str, report: str | None, password: str
         if cur.fetchone():
             cur.close()
             raise ValueError("That mobile number already exists.")
+        password_hash = _hash_password(password) if password else None
         cur.execute(
-            "INSERT INTO users (mobile_number, name, role, report) VALUES (%s, %s, %s, %s)",
-            (mobile_number, name, role, None if role == "admin" else report),
+            "INSERT INTO users (mobile_number, name, role, report, password_hash) VALUES (%s, %s, %s, %s, %s)",
+            (mobile_number, name, role, None if role == "admin" else report, password_hash),
         )
         conn.commit()
         user_id = cur.lastrowid
@@ -202,6 +251,11 @@ def update_user(user_id: int, **fields):
         if role == "admin":
             report = None
 
+        if "password" in fields:
+            password_hash = _hash_password(fields["password"]) if fields["password"] else None
+        else:
+            password_hash = existing.get("password_hash")
+
         if mobile_number != existing["mobile_number"]:
             cur.execute("SELECT 1 FROM users WHERE mobile_number = %s AND id != %s", (mobile_number, user_id))
             if cur.fetchone():
@@ -209,8 +263,8 @@ def update_user(user_id: int, **fields):
                 raise ValueError("That mobile number already exists.")
 
         cur.execute(
-            "UPDATE users SET mobile_number=%s, name=%s, role=%s, report=%s WHERE id=%s",
-            (mobile_number, name, role, report, user_id),
+            "UPDATE users SET mobile_number=%s, name=%s, role=%s, report=%s, password_hash=%s WHERE id=%s",
+            (mobile_number, name, role, report, password_hash, user_id),
         )
         conn.commit()
         cur.execute("SELECT * FROM users WHERE id = %s", (user_id,))

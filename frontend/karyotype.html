@@ -394,6 +394,8 @@
           <div class="row2">
             <label class="fld"><span>Logo</span>
               <select id="m_logo"><option>With Logo</option><option>Without Logo</option></select></label>
+            <label class="fld"><span>NABL Stamp</span>
+              <select id="m_nabl"><option>With NABL</option><option>Without NABL</option></select></label>
           </div>
           <div class="btnrow" style="margin-top:6px;">
             <button class="btn primary" id="m_gen"><i class="fas fa-file-pdf"></i> Generate Report</button>
@@ -517,6 +519,8 @@
       <div class="bulk-genrow">
         <label class="fld" style="margin-bottom:0;max-width:200px;"><span>Logo</span>
           <select id="b_logo"><option>With Logo</option><option>Without Logo</option></select></label>
+        <label class="fld" style="margin-bottom:0;max-width:200px;"><span>NABL Stamp</span>
+          <select id="b_nabl"><option>With NABL</option><option>Without NABL</option></select></label>
         <button class="btn primary" id="b_gensel" disabled><i class="fas fa-file-pdf"></i> Generate Selected</button>
         <button class="btn green" id="b_genall" disabled><i class="fas fa-layer-group"></i> Generate All</button>
       </div>
@@ -1050,7 +1054,8 @@
   function m_payload(){
     return { data:withTemplateDefaults(readForm(m_inputs), $("m_rt").value),
              images:imagePayload(M_images),
-             with_logo:$("m_logo").value==="With Logo" };
+             with_logo:$("m_logo").value==="With Logo",
+             with_nabl:$("m_nabl").value==="With NABL" };
   }
   function m_run(){ var p=m_payload(); m_preview(p, !!(p.data.NAME||"").trim()); }
   function m_renderImgs(){
@@ -1063,17 +1068,54 @@
     m_inputs[k].addEventListener("change", m_schedule);
   });
   $("m_logo").addEventListener("change", m_schedule);
+  $("m_nabl").addEventListener("change", m_schedule);
   $("m_apply").addEventListener("click", function(){ applyTemplate(m_inputs,$("m_rt").value); m_schedule(); });
   $("m_refresh").addEventListener("click", m_run);
 
   
+  // Demography normalization for patient data fetched from the IT/LIS
+  // integration API (/access/patients), which commonly returns names in
+  // ALL CAPS, gender as a single letter, and age with a trailing ".0".
+  // Mirrors the render-layer normalization applied in karyotype_template.py
+  // so the live preview matches the generated PDF.
+  var _TC_PREFIX = {dr:"Dr",mr:"Mr",mrs:"Mrs",ms:"Ms",miss:"Miss",master:"Master",prof:"Prof",smt:"Smt"};
+  var _TC_CONNECT = {of:1,"and":1,the:1};
+  function _normTitleCase(s){
+    s = String(s||"").replace(/\s+/g," ").trim();
+    if(!s) return s;
+    var words = s.split(" ").map(function(w){
+      var bare = w.replace(/[^A-Za-z]/g,"");
+      if(bare.length>1 && /^[A-Za-z]+$/.test(w) && w===w.toUpperCase() && !/[AEIOU]/i.test(bare)) return w;
+      var lower = w.toLowerCase(), stripped = lower.replace(/\.$/,"");
+      if(_TC_PREFIX[stripped]) return _TC_PREFIX[stripped] + (lower.slice(-1)==="." ? "." : "");
+      if(_TC_CONNECT[lower]) return lower;
+      return w.split(/([-'])/).map(function(p){
+        return (p==="-"||p==="'") ? p : (p ? p.charAt(0).toUpperCase()+p.slice(1).toLowerCase() : p);
+      }).join("");
+    });
+    if(words[0]) words[0] = words[0].charAt(0).toUpperCase()+words[0].slice(1);
+    return words.join(" ");
+  }
+  function _normGender(s){
+    var k = String(s||"").toLowerCase().replace(/[^a-z]/g,"");
+    if(k==="m"||k==="male") return "Male";
+    if(k==="f"||k==="female") return "Female";
+    return "";
+  }
+  function _normAge(s){
+    var str = String(s==null?"":s).trim();
+    var m = str.match(/^(\d+)(?:\.\d+)?\s*(?:years?|yrs?|y)?\.?$/i);
+    return m ? m[1] : str;
+  }
+
   function _pfApplyPatient(p){
-    if(m_inputs.NAME) m_inputs.NAME.value = p.patient_name || "";
-    if(m_inputs.PIN) m_inputs.PIN.value = p.patient_no || "";
-    if(m_inputs.AGE) m_inputs.AGE.value = p.age || "";
-    if(m_inputs["SAMPLE NUMBER"]) m_inputs["SAMPLE NUMBER"].value = p.lab_no || "";
-    if(m_inputs["REFERRING CLINICIAN"]) m_inputs["REFERRING CLINICIAN"].value = p.referring_doctor || "";
-    if(m_inputs["HOSPITAL/CLINIC"]) m_inputs["HOSPITAL/CLINIC"].value = p.client_name || "";
+    if(m_inputs.NAME) m_inputs.NAME.value = _normTitleCase(p.patient_name);
+    if(m_inputs.PIN) m_inputs.PIN.value = String(p.patient_no||"").trim();
+    if(m_inputs.GENDER){ var g=_normGender(p.gender); if(g) m_inputs.GENDER.value = g; }
+    if(m_inputs.AGE) m_inputs.AGE.value = _normAge(p.age);
+    if(m_inputs["SAMPLE NUMBER"]) m_inputs["SAMPLE NUMBER"].value = String(p.lab_no||"").trim().replace(/\.0+$/,"");
+    if(m_inputs["REFERRING CLINICIAN"]) m_inputs["REFERRING CLINICIAN"].value = _normTitleCase(p.referring_doctor);
+    if(m_inputs["HOSPITAL/CLINIC"]) m_inputs["HOSPITAL/CLINIC"].value = _normTitleCase(p.client_name);
     var isoDate=(p.sample_receipt_date||"").split(" ")[0];
     var parts=isoDate.split("-"), y=parts[0], mo=parts[1], d=parts[2];
     var displayDate=(y&&mo&&d)?(d+"-"+mo+"-"+y):"";
@@ -1436,7 +1478,8 @@
     var imgs=(B_rows[B_current]&&B_rows[B_current].IMAGES)||[];
     return { data:withTemplateDefaults(readForm(b_inputs), $("b_rt").value),
              images:imagePayload(imgs),
-             with_logo:$("b_logo").value==="With Logo" };
+             with_logo:$("b_logo").value==="With Logo",
+             with_nabl:$("b_nabl").value==="With NABL" };
   }
   function b_run(){ if(B_current<0) return; var p=b_payload(); b_preview(p, !!(p.data.NAME||"").trim()); }
 
@@ -1445,6 +1488,7 @@
     b_inputs[k].addEventListener("change", b_schedule);
   });
   $("b_logo").addEventListener("change", b_run);
+  $("b_nabl").addEventListener("change", b_run);
   $("b_rt").addEventListener("change", b_schedule);
   $("b_apply").addEventListener("click", function(){ applyTemplate(b_inputs,$("b_rt").value); b_schedule(); });
   $("b_save").addEventListener("click", function(){ saveEditorToRow(B_current,true); });
@@ -1492,7 +1536,8 @@
     prog.firstElementChild.style.width="15%"; lbl.textContent="Generating "+patients.length+" report(s)...";
     $("b_gensel").disabled=true; $("b_genall").disabled=true;
     fetch(API+"/karyotype/generate-bulk",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({patients:patients, with_logo:$("b_logo").value==="With Logo"})})
+      body:JSON.stringify({patients:patients, with_logo:$("b_logo").value==="With Logo",
+                            with_nabl:$("b_nabl").value==="With NABL"})})
       .then(function(r){return r.json();})
       .then(function(j){
         prog.firstElementChild.style.width="100%";

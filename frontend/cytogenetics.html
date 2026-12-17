@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CMC Cytogenetics Report</title>
+<link rel="stylesheet" href="/static/cytogenetics/css/style.css">
+<style>
+  .cyto-back{
+    display:flex; align-items:center; gap:6px; color:#fff; text-decoration:none;
+    font-size:13px; font-weight:600; padding:0 14px 0 2px; border-right:1px solid rgba(255,255,255,.25);
+    margin-right:4px;
+  }
+  .cyto-back:hover{ opacity:.85; }
+</style>
+<script src="/static/idle-logout.js?v=2"></script>
+</head>
+<body>
+  <script>
+    (function () {
+      if (localStorage.getItem('arc_authenticated') !== 'true') {
+        window.location.replace('/login.html');
+        return;
+      }
+      var accessControlActive = localStorage.getItem('arc_access_control') === 'true';
+      var role = localStorage.getItem('arc_role');
+      var report = localStorage.getItem('arc_report');
+      var isAdmin = !accessControlActive || role === 'admin';
+      var isCmcUser = role === 'cmc' && report === 'cytogenetics';
+      if (!isAdmin && !isCmcUser) {
+        document.open();
+        document.write('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Access Denied</title>' +
+          '<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css">' +
+          '<style>body{margin:0;font-family:Inter,Segoe UI,Arial,sans-serif;background:#F4F5F7;display:flex;align-items:center;justify-content:center;min-height:100vh;}</style>' +
+          '</head><body><div style="text-align:center;max-width:420px;padding:40px;">' +
+          '<div style="font-size:48px;color:#DC2626;margin-bottom:16px;"><i class="fas fa-ban"></i></div>' +
+          '<h1 style="font-size:20px;font-weight:800;color:#111827;margin-bottom:8px;">Access Denied</h1>' +
+          '<p style="font-size:13.5px;color:#6B7280;margin-bottom:20px;">Your account doesn\'t have access to this report. Contact an administrator if you need it.</p>' +
+          '<a href="/login.html" style="display:inline-block;padding:10px 20px;background:#4F46E5;color:#fff;border-radius:9px;text-decoration:none;font-size:13px;font-weight:600;">Back to Sign In</a>' +
+          '</div></body></html>');
+        document.close();
+      }
+    })();
+</script>
+<header>
+  <a class="cyto-back" href="/cmc.html">&larr;&nbsp;Home</a>
+  <h1>CMC Cytogenetics Report</h1>
+  <details class="hmenu">
+    <summary class="btn ghost" title="Save, load or clear the report">Draft <span class="caret" aria-hidden="true">&#9662;</span></summary>
+    <div class="hmenu-list">
+      <button type="button" id="save-draft">Save draft</button>
+      <label class="hmenu-item">Load draft<input type="file" id="load-draft" accept=".json" hidden></label>
+      <button type="button" class="danger" id="clear-btn" title="Clear all form data and start a new report">Clear</button>
+    </div>
+  </details>
+  <details class="hmenu">
+    <summary class="btn export-btn" title="Download the report">Export <span class="caret" aria-hidden="true">&#9662;</span></summary>
+    <div class="hmenu-list">
+      <button type="button" id="export-pdf">Export PDF</button>
+      <button type="button" id="export-docx">Export DOCX</button>
+    </div>
+  </details>
+</header>
+
+<main>
+<section id="form">
+  <div class="tabs-bar" aria-label="Report steps">
+    <button class="tab-btn active" data-tab="patient"><span class="step-num">1</span><span class="step-text"><span class="step-name">Patient &amp; sample</span><span class="step-sub">Not started</span></span></button>
+    <button class="tab-btn" data-tab="variants"><span class="step-num">2</span><span class="step-text"><span class="step-name">Variants</span><span class="step-sub">Not started</span></span></button>
+    <button class="tab-btn" data-tab="result"><span class="step-num">3</span><span class="step-text"><span class="step-name">Result text</span><span class="step-sub">Optional</span></span></button>
+  </div>
+  <div class="step-head"><h2 id="step-title">Patient &amp; sample</h2></div>
+
+  <div id="tab-patient" class="tab-panel active">
+  <div class="card">
+    <h2>Patient &amp; sample</h2>
+    <div class="grid">
+      <div><label for="p-name">Name</label><input type="text" id="p-name" data-p="name" placeholder="e.g. Baby. Name"></div>
+      <div><label for="p-hosp_no">Hosp No</label><input type="text" id="p-hosp_no" data-p="hosp_no"></div>
+      <div><label for="p-age">Age</label><input type="text" id="p-age" data-p="age" placeholder="e.g. 6 Years"></div>
+      <div><label for="p-lab_no">Lab No</label><input type="text" id="p-lab_no" data-p="lab_no" placeholder="e.g. WES 02/26"></div>
+      <div><label for="p-sex">Sex</label>
+        <input type="text" id="p-sex" data-p="sex" list="sex-list" placeholder="Male / Female">
+        <datalist id="sex-list"><option value="Male"><option value="Female"></datalist></div>
+      <div><label for="p-sample">Sample</label>
+        <input type="text" id="p-sample" data-p="sample" autocomplete="off"></div>
+      <div><label for="p-referred_by">Referred by</label><input type="text" id="p-referred_by" data-p="referred_by" placeholder="Dr. …"></div>
+      <div><label for="p-received_date">Date of receipt</label><div class="date-wrap"><input type="text" id="p-received_date" data-p="received_date" placeholder="dd/mm/yyyy"><button class="date-btn" type="button" data-date-for="p-received_date" title="Pick a date" aria-label="Pick a date"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button><input type="date" class="date-pick" tabindex="-1" aria-hidden="true"></div></div>
+      <div><label for="p-unit">Unit</label><input type="text" id="p-unit" data-p="unit"></div>
+      <div><label for="p-report_date">Date of report</label><div class="date-wrap"><input type="text" id="p-report_date" data-p="report_date" placeholder="dd/mm/yyyy"><button class="date-btn" type="button" data-date-for="p-report_date" title="Pick a date" aria-label="Pick a date"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></button><input type="date" class="date-pick" tabindex="-1" aria-hidden="true"></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Indication</h2>
+    <textarea id="f-indication" data-f="indication" placeholder="Reason for testing / clinical features"></textarea>
+  </div>
+  </div>
+
+  <div id="tab-variants" class="tab-panel">
+  <div class="variants-top">
+    <div id="drop">Click to browse or drag &amp; drop the VarSeq <b>listed-variants Excel</b> (.xlsx)
+      <input type="file" id="xlsx" accept=".xlsx,.xlsm" hidden></div>
+    <input type="text" id="vsearch" placeholder="Search variants…" autocomplete="off">
+  </div>
+  <p class="vhint" id="vhint">Upload the listed-variants Excel, then tick the variants to show in the report.
+    <button class="linkbtn add-variant" type="button">Or add a variant by hand.</button></p>
+
+  <div class="variants-body" id="vbody">
+    <div class="vlist-col" id="vlist-col">
+      <div class="vlist-head">
+        <input type="checkbox" id="vall">
+        <label for="vall" id="vall-label">Select all (0 variants)</label>
+        <button class="vlist-toggle" id="vlist-toggle" type="button" title="Hide list">&#8249;</button>
+      </div>
+      <div id="vlist"></div>
+      <div class="vlist-foot"><button class="btn small add-variant" type="button" title="Add a variant typed by hand">+ Add variant</button></div>
+    </div>
+    <div class="vdetail-col">
+      <div class="vempty" id="vempty">Select a variant from the list to see its details.</div>
+    <div id="veditor">
+      <div class="ve-status" id="ve-title"></div>
+      <div class="ve-report" data-for="snv cnv">
+        <label class="inline">Report in
+          <select data-v="finding">
+            <option value="">Primary finding</option>
+            <option value="secondary">Secondary finding</option>
+            <option value="incidental">Incidental finding</option>
+          </select></label>
+      </div>
+      <div class="detail-title">Variant</div>
+      <div class="grid">
+        <div class="full"><label>Type of variant</label>
+          <select data-v="kind">
+            <option value="">Sequence variant (SNV / indel)</option>
+            <option value="cnv">Copy number variant (CNV)</option>
+            <option value="mito">Mitochondrial variant (mtDNA)</option>
+          </select></div>
+        <div><label data-l-cnv="Gene(s) overlapped (optional, for the Summary)">Gene</label><input type="text" data-v="gene"></div>
+        <div data-for="snv mito"><label>Gene full name <span class="hint">(optional)</span></label><input type="text" data-v="gene_name" placeholder="e.g. Dihydropyrimidine dehydrogenase"></div>
+        <div data-for="snv mito"><label>HGNC ID <span class="hint">(optional)</span></label><input type="text" data-v="hgnc" placeholder="e.g. 3012"></div>
+        <div data-for="snv"><label>Transcript (NM)</label><input type="text" data-v="nm_id" placeholder="NM_000110.4"></div>
+        <div data-for="snv mito"><label data-l-mito="m. change">c. change</label><input type="text" data-v="variant" placeholder="c.1905+1G>A" data-ph-mito="m.4296G>A"></div>
+        <div data-for="cnv"><label>Chromosome</label><input type="text" data-v="cnv_chrom" id="cnv-chrom" placeholder="X"></div>
+        <div data-for="cnv"><label>Loss / Gain</label><select data-v="cnv_type"><option value="">— Select —</option><option value="Loss">Loss (del)</option><option value="Gain">Gain (dup)</option></select></div>
+        <div data-for="cnv"><label>Start <span class="hint">(GRCh38)</span></label><input type="text" data-v="cnv_start" placeholder="e.g. 31874949"></div>
+        <div data-for="cnv"><label>End <span class="hint">(GRCh38)</span></label><input type="text" data-v="cnv_end" placeholder="e.g. 31968677"></div>
+        <div data-for="cnv" class="full"><label>Variant (HGVS) <span class="hint" id="cnv-hgvs-hint">(built from the boxes above; type here to change it)</span></label><input type="text" data-v="cnv_hgvs" id="cnv-hgvs" placeholder="NC_000023.11:g.(?_31874949)_(31968677_?)del"><div class="warn" id="cnv-hgvs-warn" style="display:none"></div></div>
+        <div data-for="snv"><label>p. change (with NP_ if wanted)</label><input type="text" data-v="protein" placeholder="NP_000101.2:p.(?)"></div>
+        <div data-for="snv" class="full"><label>Genomic position</label><input type="text" data-v="genomic_position" placeholder="NC_000001.11:g.97450058C>T"></div>
+        <div data-for="snv"><label>Location</label><input type="text" data-v="region" placeholder="Intron 14/22"></div>
+        <div data-for="snv"><label>Consequence</label><input type="text" data-v="consequence" placeholder="Splice Donor Variant"></div>
+        <div data-for="cnv"><label>Size <span class="hint">(blank = from Start / End)</span></label><input type="text" data-v="size" id="cnv-size" placeholder="93.73 kb"></div>
+        <div data-for="mito"><label>Heteroplasmy level (%)</label><input type="text" data-v="heteroplasmy" placeholder="80.46"></div>
+        <div data-for="mito"><label>DNA source</label><input type="text" data-v="dna_source" placeholder="Blood"></div>
+        <div><label data-l-mito="Allele state">Zygosity</label><select data-v="zygosity" id="zyg-select"></select></div>
+      </div>
+      <div class="ext-links" id="ext-links" data-for="snv">
+        <span class="hint">Check this variant on:</span>
+        <a class="btn small ext disabled" id="lnk-franklin" target="_blank" rel="noopener noreferrer"
+           data-on="Open this variant in Franklin (GRCh38)"
+           data-off="Add a substitution genomic position (GRCh38) to open it in Franklin">Franklin &#8599;</a>
+        <a class="btn small ext disabled" id="lnk-genebe" target="_blank" rel="noopener noreferrer"
+           data-on="Open this variant in GeneBe (hg38)"
+           data-off="Add the genomic position (GRCh38) to open it in GeneBe">GeneBe &#8599;</a>
+      </div>
+      <div class="detail-title">Classification &amp; disease</div>
+      <div class="grid">
+        <div><label data-l-cnv="ACMG / ClinGen classification">ACMG classification</label><select data-v="classification" id="class-select"></select></div>
+        <div class="full"><label>Disease (separate several with ;)</label><input type="text" data-v="disease"></div>
+        <div><label>Inheritance (codes)</label><input type="text" data-v="inheritance" placeholder="AR / AD / XLR …"></div>
+        <div><label data-l-cnv="ClinGen CNV criteria">ACMG attributes (criteria)</label><input type="text" data-v="criteria" placeholder="PVS1, PM2, PP4" data-ph-cnv="1A, 2A, 3A, 4B"></div>
+        <div data-for="cnv" class="full"><label>Genes in the involved segment <span class="hint">(optional: adds the “Table showing all genes in the involved segment” above the signature)</span></label><textarea data-v="segment_genes" style="min-height:52px" placeholder="SCN2A, SCN3A, COBLL1, GRB14 …"></textarea></div>
+      </div>
+      <div class="detail-title">Description
+        <label class="auto-toggle" title="Tick: build the Description from this variant's values and keep it following them. Untick: remove it."><input type="checkbox" id="automate-description"> Automate description</label></div>
+      <div class="rich-wrap">
+        <div class="rich-bar">
+          <button class="rich-btn" type="button" id="rich-bold" data-cmd="bold" title="Bold (Ctrl+B)"><b>B</b></button>
+          <button class="rich-btn" type="button" id="rich-italic" data-cmd="italic" title="Italic (Ctrl+I)"><i>I</i></button>
+          <span class="hint">Printed as typed here, from the bold “Variant …” line on. Enter = new paragraph.</span>
+        </div>
+        <div class="rich" id="rich" contenteditable="true" spellcheck="true"
+             data-placeholder="The gene's function and its disease, the variant observed, its frequency and literature / ClinVar reports, then the classification sentence …"></div>
+      </div>
+      <p class="hint" id="rich-hint"></p>
+      <div class="row-actions">
+        <span style="flex:1"></span>
+        <button class="btn small danger" id="ve-delete" type="button">Remove from list</button>
+      </div>
+    </div>
+    </div>
+  </div>
+  </div>
+
+  <div id="tab-result" class="tab-panel">
+  <div class="card">
+    <h2>Result text</h2>
+    <div class="grid">
+      <div class="full" data-box="summary"><div class="field-head"><label for="f-summary">Summary</label>
+          <label class="auto-toggle" title="Tick: build the Summary from the ticked variants and keep it following them. Untick: remove it."><input type="checkbox" id="automate-summary"> Automate summary</label></div>
+        <textarea id="f-summary" data-f="summary" style="min-height:150px"></textarea>
+        <p class="hint auto-hint" data-auto-hint="summary"></p></div>
+      <div class="full" data-box="secondary_summary"><label for="f-secondary_summary">Secondary finding — Summary <button class="linkbtn rebuild" type="button" data-rebuild="secondary_summary" title="Replace your text with the one built from the ticked variants">&#8635; Rebuild from variants</button></label>
+        <textarea id="f-secondary_summary" data-f="secondary_summary" style="min-height:90px"></textarea>
+        <p class="hint auto-hint" data-auto-hint="secondary_summary"></p></div>
+      <div class="full" data-box="incidental_summary"><label for="f-incidental_summary">Incidental finding — Summary <button class="linkbtn rebuild" type="button" data-rebuild="incidental_summary" title="Replace your text with the one built from the ticked variants">&#8635; Rebuild from variants</button></label>
+        <textarea id="f-incidental_summary" data-f="incidental_summary" style="min-height:90px"></textarea>
+        <p class="hint auto-hint" data-auto-hint="incidental_summary"></p></div>
+      <div class="full"><label for="f-conclusion">Conclusion <span class="hint">(after the variant descriptions)</span></label>
+        <textarea id="f-conclusion" data-f="conclusion" placeholder="e.g. While this variant is an established variant …, its relevance to the indication for testing in this patient is uncertain."></textarea></div>
+      <div class="full" data-box="mito"><label for="f-mito">Mitochondrial genome analysis <button class="linkbtn rebuild" type="button" data-rebuild="mito" title="Replace your text with the one built from the ticked variants">&#8635; Rebuild from variants</button></label>
+        <textarea id="f-mito" data-f="mito" style="min-height:52px"></textarea>
+        <p class="hint auto-hint" data-auto-hint="mito"></p></div>
+      <div class="full"><div class="field-head"><label for="f-recommendations">Recommendations</label>
+          <label class="auto-toggle" title="Tick: add the standard and finding-type lines built from the ticked variants and keep them following the variants. Untick: remove them."><input type="checkbox" id="automate-recs"> Automate recommendations</label></div>
+        <textarea id="f-recommendations" data-f="recommendations" placeholder="Blank = no Recommendations section"></textarea>
+        <p class="hint" data-auto-hint="recommendations"></p></div>
+      <div class="full"><label for="f-signatory">Signed by</label>
+        <textarea id="f-signatory" data-f="signatory" style="min-height:52px" placeholder="Name (Dr. is added)"></textarea></div>
+    </div>
+  </div>
+  </div>
+</section>
+
+<section id="preview">
+  <div id="preview-bar">
+    <button class="btn small" id="refresh">Refresh preview</button>
+    <span id="preview-status">Preview appears here.</span>
+  </div>
+  <div id="pages"></div>
+</section>
+</main>
+<div id="toast"></div>
+
+<script src="/static/cytogenetics/js/app.js"></script>
+</body>
+</html>

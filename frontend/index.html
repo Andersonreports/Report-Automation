@@ -361,6 +361,10 @@
     </div>
     <div style="display:flex;align-items:center;gap:14px;">
       <span id="headerUser" style="font-size:13px;color:#6B7280;font-weight:500;"></span>
+      <a class="admin-btn" id="portalBtn" href="/portal.html" style="display:none;">
+        <i class="fas fa-arrow-left"></i>
+        Portal
+      </a>
       <a class="admin-btn" id="sidebarAdminBtn" href="/admin.html" style="display:none;">
         <i class="fas fa-user-shield"></i>
         Admin
@@ -484,8 +488,15 @@
     const _displayName = localStorage.getItem('arc_name') || localStorage.getItem('arc_mobile_number') || '';
     if (_displayName) document.getElementById('headerUser').textContent = _displayName;
 
+    // The CMC side doesn't exist as far as a non-admin Anderson user is concerned,
+    // and a non-admin CMC user shouldn't land here either.
+    if (_accessControlActive && !_isAdmin && _role === 'cmc') {
+      window.location.replace('/cmc.html');
+    }
+
     if (_isAdmin) {
       document.getElementById('sidebarAdminBtn').style.display = '';
+      document.getElementById('portalBtn').style.display = '';
     }
 
     document.getElementById('signOutBtn').addEventListener('click', () => {

@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CMC — Cytogenetics Report Automation</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css" crossorigin="anonymous" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Inter', 'Segoe UI', Arial, sans-serif;
+      background: #EEF4FA;
+      color: #111827;
+      min-height: 100vh;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+    body.loaded { opacity: 1; }
+
+    .app-header {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: 72px;
+      background: #fff;
+      border-bottom: 1px solid #E5E7EB;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 32px;
+      z-index: 200;
+    }
+    .header-brand { display: flex; align-items: center; gap: 18px; }
+    .header-logo { height: 44px; width: auto; object-fit: contain; }
+    .header-divider { width: 1px; height: 28px; background: #E5E7EB; }
+    .header-title { font-size: 18px; font-weight: 700; color: #111827; letter-spacing: -0.4px; }
+    .admin-btn {
+      display: flex; align-items: center; gap: 7px; padding: 9px 16px; border-radius: 9px;
+      background: #EEF2FF; color: #4F46E5; font-size: 13px; font-weight: 600;
+      text-decoration: none; transition: background 0.15s ease;
+    }
+    .admin-btn:hover { background: #E0E7FF; }
+    .admin-btn i { font-size: 13px; }
+    .signout-btn {
+      display: flex; align-items: center; gap: 7px; padding: 9px 16px; border-radius: 9px;
+      background: #F3F4F6; color: #6B7280; font-size: 13px; font-weight: 600;
+      border: none; cursor: pointer; transition: background 0.15s ease, color 0.15s ease;
+    }
+    .signout-btn:hover { background: #FEE2E2; color: #DC2626; }
+    .signout-btn i { font-size: 13px; }
+
+    .page {
+      padding-top: 72px; min-height: 100vh; background: #EEF4FA;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .page-inner {
+      width: 100%; max-width: 2200px;
+      padding: clamp(48px, 6vh, 80px) clamp(32px, 5vw, 96px) clamp(64px, 8vh, 96px);
+      text-align: center;
+    }
+    .page-intro { margin-bottom: 32px; }
+    .page-intro h1 {
+      font-size: clamp(26px, 2.2vw, 38px); font-weight: 800; color: #111827;
+      letter-spacing: -0.8px; line-height: 1.2; margin-bottom: 10px;
+    }
+    .section-label {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.8px;
+      color: #9CA3AF; margin-bottom: 16px;
+    }
+
+    .module-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 320px));
+      justify-content: center;
+      gap: clamp(20px, 2.2vw, 36px);
+    }
+
+    .module-card {
+      text-align: left;
+      background: linear-gradient(135deg,
+        color-mix(in srgb, var(--accent, #6B7280) 10%, white) 0%,
+        color-mix(in srgb, var(--accent, #6B7280) 18%, white) 100%);
+      border: 1px solid color-mix(in srgb, var(--accent, #6B7280) 22%, white);
+      border-radius: 16px;
+      padding: clamp(28px, 2.6vw, 44px) clamp(26px, 2.4vw, 40px) clamp(24px, 2.2vw, 36px);
+      min-height: clamp(180px, 19vw, 260px);
+      text-decoration: none; color: inherit;
+      display: flex; flex-direction: column; cursor: pointer; position: relative;
+      transition: box-shadow 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.07), 0 1px 3px rgba(0,0,0,0.05);
+      outline: none;
+    }
+    .module-card:hover {
+      transform: translateY(-4px);
+      border-color: var(--accent, #6B7280);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #6B7280) 15%, transparent),
+                  0 16px 40px rgba(0,0,0,0.13), 0 4px 12px rgba(0,0,0,0.07);
+    }
+    .module-icon {
+      width: clamp(52px, 5vw, 72px); height: clamp(52px, 5vw, 72px);
+      border-radius: 50%; background: var(--accent, #6B7280);
+      display: flex; align-items: center; justify-content: center;
+      margin-bottom: clamp(18px, 2vw, 28px);
+    }
+    .module-icon i { font-size: clamp(20px, 1.7vw, 28px); color: #fff; }
+    .module-name { font-size: clamp(15px, 1.3vw, 19px); font-weight: 700; color: #111827; letter-spacing: -0.2px; margin-bottom: 6px; }
+    .module-desc { font-size: clamp(12.5px, 1vw, 14.5px); color: #9CA3AF; line-height: 1.55; flex: 1; }
+    .module-footer { margin-top: 20px; display: flex; align-items: center; justify-content: space-between; }
+    .module-link-text {
+      font-size: 12px; font-weight: 600; color: var(--accent, #6B7280);
+      opacity: 0; transform: translateX(-4px); transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+    .module-card:hover .module-link-text { opacity: 1; transform: translateX(0); }
+    .module-arrow {
+      width: 28px; height: 28px; border-radius: 50%; background: #fff;
+      display: flex; align-items: center; justify-content: center;
+      transition: background 0.2s ease, color 0.2s ease; margin-left: auto;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .module-arrow i { font-size: 10px; color: var(--accent, #6B7280); transition: color 0.2s ease; }
+    .module-card:hover .module-arrow { background: var(--accent, #6B7280); }
+    .module-card:hover .module-arrow i { color: #fff; }
+</style>
+  <script src="/static/idle-logout.js?v=2"></script>
+</head>
+<body>
+
+  <header class="app-header">
+    <div class="header-brand">
+      <img src="/static/anderson-logo.png" alt="Anderson Diagnostics &amp; Labs" class="header-logo" />
+      <span class="header-divider"></span>
+      <span class="header-title">Christian Medical College</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px;">
+      <span id="headerUser" style="font-size:13px;color:#6B7280;font-weight:500;"></span>
+      <a class="admin-btn" id="portalBtn" href="/portal.html" style="display:none;">
+        <i class="fas fa-arrow-left"></i>
+        Portal
+      </a>
+      <a class="admin-btn" id="adminBtn" href="/admin.html" style="display:none;">
+        <i class="fas fa-user-shield"></i>
+        Admin
+      </a>
+      <button class="signout-btn" id="signOutBtn" type="button">
+        <i class="fas fa-sign-out-alt"></i>
+        Sign Out
+      </button>
+    </div>
+  </header>
+
+  <div class="page">
+    <div class="page-inner">
+
+      <div class="page-intro">
+        <h1>Select a Report Module</h1>
+      </div>
+
+      <div class="section-label">Available Modules</div>
+
+      <div class="module-grid">
+
+        <a class="module-card" href="cytogenetics.html" style="--accent:#0D9488; --accent-bg:#ECFDF5;">
+          <div class="module-icon"><i class="fas fa-dna"></i></div>
+          <div class="module-name">CMC Cytogenetics</div>
+          <div class="module-desc">WES &amp; Mitochondrial Genome Report</div>
+          <div class="module-footer">
+            <span class="module-link-text">Open tool</span>
+            <div class="module-arrow"><i class="fas fa-arrow-right"></i></div>
+          </div>
+        </a>
+
+      </div>
+    </div>
+  </div>
+
+  <script>
+    if (localStorage.getItem('arc_authenticated') !== 'true') {
+      window.location.replace('/login.html');
+    }
+    document.body.classList.add('loaded');
+
+    const _accessControlActive = localStorage.getItem('arc_access_control') === 'true';
+    const _role   = localStorage.getItem('arc_role');
+    const _report = localStorage.getItem('arc_report');
+    const _isAdmin = !_accessControlActive || _role === 'admin';
+    const _displayName = localStorage.getItem('arc_name') || localStorage.getItem('arc_mobile_number') || '';
+    if (_displayName) document.getElementById('headerUser').textContent = _displayName;
+
+    // The Anderson side doesn't exist as far as a non-admin CMC user is concerned,
+    // and a non-admin Anderson user shouldn't land here either.
+    if (_accessControlActive && !_isAdmin && _role !== 'cmc') {
+      window.location.replace('/index.html');
+    }
+
+    if (_isAdmin) {
+      document.getElementById('adminBtn').style.display = '';
+      document.getElementById('portalBtn').style.display = '';
+    }
+
+    document.getElementById('signOutBtn').addEventListener('click', () => {
+      if (typeof window.arcLogout === 'function') window.arcLogout();
+    });
+</script>
+</body>
+</html>

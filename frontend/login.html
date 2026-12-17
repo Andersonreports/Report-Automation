@@ -196,6 +196,15 @@
       errorBox.classList.add('show');
     }
 
+    // Admins choose between workspaces first; everyone else lands straight inside
+    // their own side (Anderson or CMC) and never sees the other one.
+    function landingPageFor(role, accessControlActive) {
+      const isAdmin = !accessControlActive || role === 'admin';
+      if (isAdmin) return '/portal.html';
+      if (accessControlActive && role === 'cmc') return '/cmc.html';
+      return '/index.html';
+    }
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       errorBox.classList.remove('show');
@@ -233,7 +242,7 @@
           localStorage.setItem('arc_name', data.name || '');
           localStorage.setItem('arc_role', data.role || 'user');
           localStorage.setItem('arc_report', data.report || '');
-          window.location.href = '/index.html';
+          window.location.href = landingPageFor(data.role, data.access_control !== false);
           return;
         }
 

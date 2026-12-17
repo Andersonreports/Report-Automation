@@ -19,6 +19,8 @@ def _truncated_print(*args, **kwargs):
 genetics.print = _truncated_print
 
 REPORT_KEYS = db.USER_REPORT_KEYS
+CMC_REPORT_KEYS = db.CMC_REPORT_KEYS
+ROLE_REPORT_KEYS = {"user": REPORT_KEYS, "cmc": CMC_REPORT_KEYS}
 
 _NOT_CONFIGURED_MSG = (
     "MySQL is not configured yet. Set MYSQL_HOST, MYSQL_USER, MYSQL_PASSWORD, "
@@ -45,6 +47,23 @@ def _logged_in_user(mobile: str) -> dict:
     return user
 
 
+def _check_local_password(mobile: str, password: str) -> bool:
+    """True when this mobile has a local password set and it matched - the external
+    genetics service is still called right after this, to actually send the SMS OTP
+    to that mobile number, same as for every AND-id account. False when this mobile
+    has no local password at all (an ordinary AND-id account; nothing changes for
+    it). Raises 401 when a local password is set and did not match - the external
+    service is never even called in that case."""
+    if not db.mysql_enabled:
+        return False
+    user = db.get_user_by_mobile_number(mobile)
+    if not user or not user.get("has_local_password"):
+        return False
+    if not db.verify_local_password(mobile, password):
+        raise HTTPException(401, "Invalid mobile number or password.")
+    return True
+
+
 @router.post("/login")
 async def login(body: dict):
     mobile = (body.get("mobile") or "").strip()
@@ -52,10 +71,20 @@ async def login(body: dict):
     if not mobile or not password:
         raise HTTPException(400, "Mobile number and password are required.")
 
+    is_local = _check_local_password(mobile, password)
+
     try:
         result = genetics.genetics_login(mobile, password)
         print(result)
     except genetics.GeneticsApiError as e:
+        if is_local:
+            # The local password was correct, but sending the OTP through the
+            # genetics service itself failed (e.g. this mobile has no account
+            # there). Say so plainly instead of reporting it as a wrong password.
+            raise HTTPException(
+                502, f"Your password was correct, but the OTP service could not send a "
+                     f"code to this mobile number: {e}"
+            )
         raise HTTPException(401, str(e))
 
     otp_hash = result.get("hash")
@@ -102,7 +131,7 @@ async def get_patients(body: dict):
 @router.get("/users")
 async def list_users():
     _require_mysql()
-    return {"users": db.list_users(), "report_keys": REPORT_KEYS}
+    return {"users": db.list_users(), "report_keys": REPORT_KEYS, "cmc_report_keys": CMC_REPORT_KEYS}
 
 
 @router.post("/users")
@@ -112,16 +141,17 @@ async def create_user(body: dict):
     name = (body.get("name") or "").strip() or None
     role = body.get("role") or "user"
     report = body.get("report") or None
+    password = (body.get("password") or "").strip() or None
 
     if not mobile_number:
         raise HTTPException(400, "Mobile number is required.")
-    if role not in ("admin", "user"):
-        raise HTTPException(400, "Role must be 'admin' or 'user'.")
-    if role == "user" and report not in REPORT_KEYS:
-        raise HTTPException(400, f"report must be one of {REPORT_KEYS} for a non-admin user.")
+    if role not in ("admin", "user", "cmc"):
+        raise HTTPException(400, "Role must be 'admin', 'user' or 'cmc'.")
+    if role in ROLE_REPORT_KEYS and report not in ROLE_REPORT_KEYS[role]:
+        raise HTTPException(400, f"report must be one of {ROLE_REPORT_KEYS[role]} for role '{role}'.")
 
     try:
-        return db.create_user(mobile_number, role, report, name=name)
+        return db.create_user(mobile_number, role, report, password=password, name=name)
     except ValueError as e:
         raise HTTPException(409, str(e))
 
@@ -134,19 +164,23 @@ async def update_user(user_id: str, body: dict):
         fields["mobile_number"] = body["mobile"].strip()
     if "name" in body:
         fields["name"] = (body["name"] or "").strip() or None
-    if "password" in body and body["password"]:
-        fields["password"] = body["password"]
+    if "password" in body:
+        # An explicit empty string clears the local password (falls back to the
+        # external genetics sign-in service); a non-empty one sets/replaces it.
+        fields["password"] = (body["password"] or "").strip() or None
     if "role" in body:
-        if body["role"] not in ("admin", "user"):
-            raise HTTPException(400, "Role must be 'admin' or 'user'.")
+        if body["role"] not in ("admin", "user", "cmc"):
+            raise HTTPException(400, "Role must be 'admin', 'user' or 'cmc'.")
         fields["role"] = body["role"]
     if "report" in body:
         fields["report"] = body["report"] or None
 
     effective_role = fields.get("role")
     effective_report = fields.get("report")
-    if effective_role == "user" and "report" in fields and effective_report not in REPORT_KEYS:
-        raise HTTPException(400, f"report must be one of {REPORT_KEYS} for a non-admin user.")
+    if (effective_role in ROLE_REPORT_KEYS and "report" in fields
+            and effective_report not in ROLE_REPORT_KEYS[effective_role]):
+        raise HTTPException(400, f"report must be one of {ROLE_REPORT_KEYS[effective_role]} "
+                                 f"for role '{effective_role}'.")
 
     try:
         return db.update_user(user_id, **fields)

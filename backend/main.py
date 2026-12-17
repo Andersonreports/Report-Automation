@@ -98,6 +98,13 @@ except Exception as _nipt_err:
     print(f"[NIPT] generators not loaded: {_nipt_err_msg}")
 
 try:
+    from cytogenetics_api import router as cytogenetics_router
+    _cytogenetics_ok = True
+except Exception as _cytogenetics_err:
+    _cytogenetics_ok = False
+    print(f"[Cytogenetics] router not loaded: {_cytogenetics_err}")
+
+try:
     from hla_api import router as hla_router
     _hla_ok = True
 except Exception as _hla_err:
@@ -185,6 +192,21 @@ def admin_page(): return _serve("admin.html")
 @app.get("/index.html")
 @app.get("/home")
 def root(): return _serve("index.html")
+
+
+@app.get("/portal.html")
+@app.get("/portal")
+def portal_page(): return _serve("portal.html")
+
+
+@app.get("/cmc.html")
+@app.get("/cmc")
+def cmc_page(): return _serve("cmc.html")
+
+
+@app.get("/cytogenetics.html")
+@app.get("/cytogenetics")
+def cytogenetics_page(): return _serve("cytogenetics.html")
 
 
 @app.get("/dashboard")
@@ -1615,6 +1637,10 @@ try:
     print("[KARYOTYPE] routes loaded")
 except Exception as _karyo_err:
     print(f"[KARYOTYPE] routes not loaded: {_karyo_err}")
+
+if _cytogenetics_ok:
+    app.include_router(cytogenetics_router)
+    print("[Cytogenetics] routes loaded")
 
 if _hla_ok:
     app.include_router(hla_router)
