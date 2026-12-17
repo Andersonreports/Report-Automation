@@ -1205,6 +1205,16 @@ KEGG pathway analysis</textarea>
                         <label>Bill Note <span style="font-weight:400;color:#999;font-size:.7rem">(optional — shown below service rows with ***)</span></label>
                         <textarea id="billNote" rows="2" placeholder="e.g. Additional remarks." oninput="refresh()" style="resize:vertical;min-height:52px;font-size:.83rem"></textarea>
                     </div>
+                    <div class="fg">
+                        <label>Payment Methods <span style="font-weight:400;color:#999;font-size:.7rem">(untick to remove from Payment Terms)</span></label>
+                        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;font-size:.83rem;color:#222">
+                            <label style="display:flex;align-items:center;gap:5px;margin:0;font-weight:500"><input type="checkbox" id="payCheque" checked onchange="refresh()" style="width:auto;padding:0" /> Cheque</label>
+                            <label style="display:flex;align-items:center;gap:5px;margin:0;font-weight:500"><input type="checkbox" id="payDD" checked onchange="refresh()" style="width:auto;padding:0" /> DD</label>
+                            <label style="display:flex;align-items:center;gap:5px;margin:0;font-weight:500"><input type="checkbox" id="payNEFT" checked onchange="refresh()" style="width:auto;padding:0" /> NEFT</label>
+                            <label style="display:flex;align-items:center;gap:5px;margin:0;font-weight:500"><input type="checkbox" id="payRTGS" checked onchange="refresh()" style="width:auto;padding:0" /> RTGS</label>
+                            <label style="display:flex;align-items:center;gap:5px;margin:0;font-weight:500"><input type="checkbox" id="payIMPS" checked onchange="refresh()" style="width:auto;padding:0" /> IMPS</label>
+                        </div>
+                    </div>
                     </div>
                 </div>
                 
@@ -1421,7 +1431,7 @@ KEGG pathway analysis</textarea>
                         <h3>4. Payment Terms:</h3>
                         <ol type="a">
                             <li>Payment should be made in advance payment of 100%</li>
-                            <li>Cheque / DD / NEFT / RTGS in favor of ANDERSONDIAGNOSTICSERVICESPVTLTD, Payable at Chennai</li>
+                            <li id="pay-methods-li"><span id="pay-methods-text">Cheque / DD / NEFT / RTGS / IMPS</span> in favor of ANDERSONDIAGNOSTICSERVICESPVTLTD, Payable at Chennai</li>
                         </ol>
                         <table class="pay-table" style="margin-top:12px">
                             <tr>
@@ -1591,6 +1601,7 @@ KEGG pathway analysis</textarea>
                 },
                 poNoteEnabled: $('poNoteEnabled').checked,
                 gstEnabled: $('gstEnabled').checked,
+                payMethods: { cheque: $('payCheque').checked, dd: $('payDD').checked, neft: $('payNEFT').checked, rtgs: $('payRTGS').checked, imps: $('payIMPS').checked },
                 currency: $('currency').value,
                 usdRate: $('usdRate').value,
                 scopeEnabled: $('scopeEnabled').checked,
@@ -1674,6 +1685,10 @@ KEGG pathway analysis</textarea>
                 } catch (e) { }
                 $('poNoteEnabled').checked = data.poNoteEnabled !== false;
                 $('gstEnabled').checked = data.gstEnabled !== false;
+                { const pm = data.payMethods || {};
+                  $('payCheque').checked = pm.cheque !== false; $('payDD').checked = pm.dd !== false;
+                  $('payNEFT').checked = pm.neft !== false;     $('payRTGS').checked = pm.rtgs !== false;
+                  $('payIMPS').checked = pm.imps !== false; }
                 $('currency').value = data.currency === 'USD' ? 'USD' : 'INR';
                 if (data.usdRate) $('usdRate').value = data.usdRate;
                 $('scopeEnabled').checked = data.scopeEnabled !== false;
@@ -2127,6 +2142,12 @@ KEGG pathway analysis</textarea>
                 }
             }
 
+            // Payment methods line (Payment Terms 4b)
+            { const methods = [['payCheque','Cheque'],['payDD','DD'],['payNEFT','NEFT'],['payRTGS','RTGS'],['payIMPS','IMPS']]
+                  .filter(([id]) => !$(id) || $(id).checked).map(([, n]) => n);
+              const li = $('pay-methods-li');
+              if (li) li.style.display = methods.length ? '' : 'none';
+              if ($('pay-methods-text')) $('pay-methods-text').textContent = methods.join(' / '); }
             // Scope of work page
             const showScope = $('scopeEnabled') ? $('scopeEnabled').checked : true;
             const scopePage = $('scope-page');
@@ -2241,6 +2262,7 @@ ${hasB2B ? `<td>${r.b2b ? money(r.b2b) : '—'}</td>` : ''}
             $('poDays').value = 30;
             $('poNoteEnabled').checked = true;
             $('gstEnabled').checked = true;
+            ['payCheque','payDD','payNEFT','payRTGS','payIMPS'].forEach(id => { if ($(id)) $(id).checked = true; });
             $('currency').value = 'INR';
             $('scopeEnabled').checked = true;
             if ($('quoteValidity')) $('quoteValidity').value = '3 months';
