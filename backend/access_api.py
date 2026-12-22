@@ -3,6 +3,7 @@ import builtins
 
 from fastapi import APIRouter, HTTPException
 
+import cmc_otp
 import genetics_auth_client as genetics
 import mysql_client as db
 
@@ -73,6 +74,43 @@ async def login(body: dict):
 
     is_local = _check_local_password(mobile, password)
 
+    # CMC users are validated against IT's CMC table, not the genetics login, so call
+    # IT's CMC API (which sends the OTP SMS) instead.
+    if db.mysql_enabled:
+        try:
+            mapped_pre = db.get_user_by_mobile_flexible(mobile)
+        except Exception:
+            mapped_pre = None
+        is_cmc_mapped = bool(mapped_pre and mapped_pre.get("role") == "cmc")
+        try:
+            cmc_ok = db.check_cmc_credentials(mobile, password)
+        except Exception as e:
+            # Don't block everyone else's login if IT's table is unreachable (missing
+            # table / no read permission); non-CMC users go through the normal flow.
+            print(f"[access] cmc_users_list lookup failed: {e}")
+            if is_cmc_mapped:
+                raise HTTPException(
+                    503, "Could not check this CMC account right now. Please contact IT.")
+            cmc_ok = None
+        if cmc_ok is None and is_cmc_mapped:
+            # Registered here as a CMC user but not an active row in IT's table: say so
+            # instead of falling through to the genetics login's misleading "Invalid password".
+            raise HTTPException(
+                401, "CMC account not found or inactive. Please contact IT to enable this mobile number.")
+        if cmc_ok is not None:
+            if not cmc_ok:
+                raise HTTPException(401, "Invalid mobile number or password.")
+            mapped = mapped_pre
+            if not mapped or mapped.get("role") != "cmc":
+                raise HTTPException(
+                    403, "Your account isn't set up for any report yet. Contact an administrator.")
+            try:
+                otp = genetics.send_otp_sms(mobile)
+            except genetics.GeneticsApiError as e:
+                raise HTTPException(502, f"Could not send the OTP to this CMC account: {e}")
+            # the code stays on the server; the browser only gets an opaque token
+            return {"otp_required": True, "mobile": mobile, "hash": cmc_otp.register(mobile, otp)}
+
     try:
         result = genetics.genetics_login(mobile, password)
         print(result)
@@ -104,8 +142,11 @@ async def verify_otp(body: dict):
         raise HTTPException(400, "otp, hash, and mobile are required.")
 
     try:
-        genetics.verify_otp(otp, otp_hash, mobile)
-    except genetics.GeneticsApiError as e:
+        if cmc_otp.is_cmc_token(otp_hash):
+            cmc_otp.verify(otp, otp_hash, mobile)
+        else:
+            genetics.verify_otp(otp, otp_hash, mobile)
+    except (genetics.GeneticsApiError, cmc_otp.CmcOtpError) as e:
         raise HTTPException(401, str(e))
 
     return _logged_in_user(mobile)

@@ -195,6 +195,65 @@ def get_user_by_mobile_number(mobile_number: str):
         conn.close()
 
 
+def normalize_mobile(value) -> str:
+    """Last 10 digits of a mobile number (drops spaces, dashes, +91/91/0 prefixes)."""
+    digits = "".join(ch for ch in str(value or "") if ch.isdigit())
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
+def get_user_by_mobile_flexible(mobile_number: str):
+    """Like get_user_by_mobile_number, but also matches a stored number that differs only
+    by spaces / dashes / country-code prefix."""
+    user = get_user_by_mobile_number(mobile_number)
+    if user:
+        return user
+    last10 = normalize_mobile(mobile_number)
+    if len(last10) != 10:
+        return None
+    conn = _get_pool().get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        cur.execute(
+            "SELECT * FROM users "
+            "WHERE RIGHT(REPLACE(REPLACE(REPLACE(TRIM(mobile_number), ' ', ''), '-', ''), '+', ''), 10) = %s "
+            "LIMIT 1",
+            (last10,),
+        )
+        row = cur.fetchone()
+        cur.close()
+        return _row_to_user(row) if row else None
+    finally:
+        conn.close()
+
+
+def check_cmc_credentials(mobile_number: str, password: str):
+    """CMC users' credentials live in IT's `cmc_users_list` table (same database,
+    read-only for us). Returns None when the mobile number isn't an active CMC user,
+    False when the password is wrong, True when it matches. Passwords there are stored
+    as plain text by IT, so compare in constant time and never log them."""
+    last10 = normalize_mobile(mobile_number)
+    if not last10:
+        return None
+    conn = _get_pool().get_connection()
+    try:
+        cur = conn.cursor(dictionary=True)
+        # Tolerate stray spaces / dashes / +91 / 91 / leading 0 in the stored number:
+        # compare on the last 10 digits only.
+        cur.execute(
+            "SELECT password FROM cmc_users_list "
+            "WHERE RIGHT(REPLACE(REPLACE(REPLACE(TRIM(mobile_number), ' ', ''), '-', ''), '+', ''), 10) = %s "
+            "AND visible = 1 LIMIT 1",
+            (last10,),
+        )
+        row = cur.fetchone()
+        cur.close()
+    finally:
+        conn.close()
+    if not row or row.get("password") is None:
+        return None
+    return hmac.compare_digest(str(row["password"]).encode(), str(password).encode())
+
+
 def verify_local_password(mobile_number: str, password: str) -> bool:
     """True if this mobile number has a local password set and it matches - the
     account then skips the external genetics sign-in and OTP service entirely."""

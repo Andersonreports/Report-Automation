@@ -36,3 +36,11 @@ requests>=2.31.0
 # Optional: JWT auth for report tracker
 # python-jose[cryptography]>=3.3.0
 # bcrypt>=4.0.0
+
+# CMC cytogenetics report: PDF preview (page images) and Word-based PDF export on Windows
+# NOT a pip package - install on the server separately (needed for CMC cytogenetics PDF export):
+#   Windows: download from https://www.libreoffice.org/download/ (default location)
+#   Linux:   sudo apt install libreoffice-writer fonts-liberation
+# Then restart the backend. (Microsoft Word on Windows also works instead.)
+pypdfium2>=4.30.0
+pywin32>=306; sys_platform == "win32"

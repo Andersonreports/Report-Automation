@@ -102,7 +102,11 @@ def file_name_part(value: str) -> str:
 
 
 def file_stem(data: ReportData) -> str:
-    """<Name>_WES_&_Mito_Report_<dd_mm_yyyy>."""
+    """'<Lab no>_report', e.g. 'WES 442_26_report' (a '/' can't be in a file name, so it
+    becomes '_'). Without a lab no: <Name>_WES_&_Mito_Report_<dd_mm_yyyy>."""
+    lab = re.sub(r"\s+", " ", re.sub(r'[\\/:*?"<>|]+', "_", data.patient.lab_no or "")).strip(" ._")
+    if lab:
+        return f"{lab}_report"
     day = data.patient.report_date or datetime.now().strftime("%d/%m/%Y")
     return "_".join(filter(None, (file_name_part(data.patient.name) or "report",
                                   FILE_SUFFIX, day.replace("/", "_"))))
