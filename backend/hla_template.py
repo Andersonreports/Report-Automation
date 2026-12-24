@@ -819,6 +819,11 @@ _NO_VOWEL_NOT_ABBREV = {"pvt", "ltd"}
 _LOWERCASE_CONNECTORS = {"by"}
 
 
+# Names (lower-cased) of patients/donors in a research-sample report; these are
+# rendered in ALL CAPS instead of title case. Set per report in generate_pdf().
+_RESEARCH_NAMES: set = set()
+
+
 def _title_case(text: str, is_name: bool = False) -> str:
     """Render-layer smart title case for names, degrees, and specimen types.
 
@@ -844,6 +849,12 @@ def _title_case(text: str, is_name: bool = False) -> str:
     """
     if not text or text == "\u2014":
         return text
+
+    if is_name and _RESEARCH_NAMES:
+        _m = re.match(r"^((?:mr|mrs|ms|miss|master|dr)\.?\s+)?(.*)$", text.strip(), re.I)
+        if _m and _m.group(2).strip().lower() in _RESEARCH_NAMES:
+            _pre = _title_case(_m.group(1).strip()) + " " if _m.group(1) else ""
+            return _pre + _m.group(2).strip().upper()
 
     def _process_token(token: str) -> str:
         if not token:
@@ -6611,6 +6622,17 @@ def generate_pdf(case: dict, output_path: str) -> str:
     """
     _register_fonts()
     S = _styles()
+
+    _RESEARCH_NAMES.clear()
+    _people = [case.get("patient") or {}, case.get("donor") or {}]
+    _people += [v for k, v in case.items() if isinstance(v, dict) and k not in ("patient", "donor")]
+    for _p in _people:
+        if not isinstance(_p, dict):
+            continue
+        _ctx = " ".join(str(_p.get(k) or "") for k in ("hospital_clinic", "referred_by", "hospital"))
+        _nm = str(_p.get("name") or "").strip().lower()
+        if "research" in _ctx.lower() and _nm and _nm != "\u2014":
+            _RESEARCH_NAMES.add(_nm)
 
     report_type = case.get("report_type", "single_hla")
     nabl        = case.get("nabl", True)
