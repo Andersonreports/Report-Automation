@@ -850,7 +850,7 @@ def _title_case(text: str, is_name: bool = False) -> str:
     if not text or text == "\u2014":
         return text
 
-    if is_name and _RESEARCH_NAMES:
+    if _RESEARCH_NAMES:
         _m = re.match(r"^((?:mr|mrs|ms|miss|master|dr)\.?\s+)?(.*)$", text.strip(), re.I)
         if _m and _m.group(2).strip().lower() in _RESEARCH_NAMES:
             _pre = _title_case(_m.group(1).strip()) + " " if _m.group(1) else ""
@@ -6624,15 +6624,20 @@ def generate_pdf(case: dict, output_path: str) -> str:
     S = _styles()
 
     _RESEARCH_NAMES.clear()
+    _research = False
     _people = [case.get("patient") or {}, case.get("donor") or {}]
     _people += [v for k, v in case.items() if isinstance(v, dict) and k not in ("patient", "donor")]
     for _p in _people:
         if not isinstance(_p, dict):
             continue
         _ctx = " ".join(str(_p.get(k) or "") for k in ("hospital_clinic", "referred_by", "hospital"))
-        _nm = str(_p.get("name") or "").strip().lower()
-        if "research" in _ctx.lower() and _nm and _nm != "\u2014":
-            _RESEARCH_NAMES.add(_nm)
+        if "research" in _ctx.lower():
+            _research = True
+    if _research:
+        for _p in _people:
+            _nm = str(_p.get("name") or "").strip().lower() if isinstance(_p, dict) else ""
+            if _nm and _nm != "\u2014":
+                _RESEARCH_NAMES.add(_nm)
 
     report_type = case.get("report_type", "single_hla")
     nabl        = case.get("nabl", True)
