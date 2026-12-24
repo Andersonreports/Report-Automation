@@ -829,7 +829,10 @@ def _title_case(text: str, is_name: bool = False) -> str:
 
     When `is_name` is True (patient/donor names, hospital/clinic names), an
     ALL-CAPS word is NOT preserved as-is â it falls through to the other rules,
-    so a name typed in full caps (e.g. "JEEVA JAGAN") renders as "Jeeva Jagan",
+    so a hospital/clinic typed in full caps renders in title case. Patient/donor
+    names are the exception: generate_pdf() registers names typed fully in caps
+    (and all names of research samples) in _RESEARCH_NAMES, and those render in
+    ALL CAPS (e.g. "ILCRPRE" -> "ILCRPRE", "Mr. ilcrpre" -> "Mr. ILCRPRE"),
     while genuine acronyms (no vowels, e.g. "KMCH") still render upper-case via
     rule 6b and known abbreviations (e.g. "HLA") still render upper-case via
     rule 6a / the degree map.
