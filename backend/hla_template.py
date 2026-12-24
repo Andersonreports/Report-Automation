@@ -6633,11 +6633,12 @@ def generate_pdf(case: dict, output_path: str) -> str:
         _ctx = " ".join(str(_p.get(k) or "") for k in ("hospital_clinic", "referred_by", "hospital"))
         if "research" in _ctx.lower():
             _research = True
-    if _research:
-        for _p in _people:
-            _nm = str(_p.get("name") or "").strip().lower() if isinstance(_p, dict) else ""
-            if _nm and _nm != "\u2014":
-                _RESEARCH_NAMES.add(_nm)
+    for _p in _people:
+        _raw_nm = str(_p.get("name") or "").strip() if isinstance(_p, dict) else ""
+        _nm = _raw_nm.lower()
+        # Keep a name in CAPS if it was typed fully in capitals, or the sample is a research one.
+        if _nm and _nm != "\u2014" and (_research or (_raw_nm.isupper() and any(c.isalpha() for c in _raw_nm))):
+            _RESEARCH_NAMES.add(_nm)
 
     report_type = case.get("report_type", "single_hla")
     nabl        = case.get("nabl", True)
