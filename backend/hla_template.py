@@ -830,9 +830,9 @@ def _title_case(text: str, is_name: bool = False) -> str:
     When `is_name` is True (patient/donor names, hospital/clinic names), an
     ALL-CAPS word is NOT preserved as-is â it falls through to the other rules,
     so a hospital/clinic typed in full caps renders in title case. Patient/donor
-    names are the exception: generate_pdf() registers names typed fully in caps
-    (and all names of research samples) in _RESEARCH_NAMES, and those render in
-    ALL CAPS (e.g. "ILCRPRE" -> "ILCRPRE", "Mr. ilcrpre" -> "Mr. ILCRPRE"),
+    names are the exception: generate_pdf() registers the names of research
+    samples (client/hospital contains "laboratory") in _RESEARCH_NAMES, and those
+    render in ALL CAPS (e.g. "ILCRPRE" -> "ILCRPRE", "Mr. ilcrpre" -> "Mr. ILCRPRE"),
     while genuine acronyms (no vowels, e.g. "KMCH") still render upper-case via
     rule 6b and known abbreviations (e.g. "HLA") still render upper-case via
     rule 6a / the degree map.
@@ -6633,14 +6633,14 @@ def generate_pdf(case: dict, output_path: str) -> str:
     for _p in _people:
         if not isinstance(_p, dict):
             continue
-        _ctx = " ".join(str(_p.get(k) or "") for k in ("hospital_clinic", "referred_by", "hospital"))
-        if "research" in _ctx.lower():
+        _ctx = " ".join(str(_p.get(k) or "") for k in ("hospital_clinic", "referred_by", "hospital", "client"))
+        if "laboratory" in _ctx.lower():
             _research = True
     for _p in _people:
         _raw_nm = str(_p.get("name") or "").strip() if isinstance(_p, dict) else ""
         _nm = _raw_nm.lower()
-        # Keep a name in CAPS if it was typed fully in capitals, or the sample is a research one.
-        if _nm and _nm != "\u2014" and (_research or (_raw_nm.isupper() and any(c.isalpha() for c in _raw_nm))):
+        # Research samples (client/hospital contains "laboratory"): names in ALL CAPS.
+        if _nm and _nm != "\u2014" and _research:
             _RESEARCH_NAMES.add(_nm)
 
     report_type = case.get("report_type", "single_hla")
